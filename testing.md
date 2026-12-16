@@ -214,6 +214,8 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
 - [ ] APRS: the call sign, position and beacon set before this build are still there
 - [ ] APRS: hears packets; sends a beacon that another station hears
 - [ ] APRS receive after the FFSK 1200/2400 profile change: repeated beacons without the monitor, and on NRFB (one KD3ABW-1 beacon decoded on NRF V0.27 with the monitor attached, 2026-12-15)
+- [ ] APRS send through the modem (`SYS_FEATURE_FSKTX`, into a dummy load or on a clear frequency): another station or Dire Wolf decodes the beacon; which order (0-3) it decodes in; the tones on a second receiver (1200/1800 expected)
+- [ ] APRS send through the modem: the deviation is close to the tone generator's; the packet is not cut short (`stat`: OK, not NO_DONE or SHORT); NRF and NRFB
 - [ ] APRS: OK counts up on real packets in mode M1 (the new receive values)
 - [ ] APRS: 2 opens messages; write one, SEND, the screen says IT WAS RECEIVED when the other station answers
 - [ ] APRS: a message to you opens by itself; MENU answers it; a numbered one is acknowledged on the air

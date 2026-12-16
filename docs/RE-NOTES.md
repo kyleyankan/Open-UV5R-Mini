@@ -55,6 +55,42 @@ The "packet done" interrupt often never comes when the carrier ends early, so th
 bytes. The FIFO almost-full threshold is 7 words because reading 4 from a full 8-word FIFO can leave it at the threshold
 and stop further interrupts.
 
+### FSK modem values for sending APRS (experimental, not tried on a radio)
+
+`src/radio/fsktx.c` (`s_cfg`) sends an AX.25 frame through the chip's FFSK transmitter instead of switching the tone
+generator at every bit (`RADIO_SendAfsk`). The register meanings are Beken's register list (REG-BK4819-E02 V1.1);
+the order of the writes and the two waits are TEXT's transmitter (`src/app/textcore.c`), which sends this chip's
+FSK packets between radios:
+
+| Register / field | Value | What |
+| --- | --- | --- |
+| `REG_70` | `0x00E0` | tone 2/FSK on, tuning gain 96 (the deviation; TEXT's value) |
+| `REG_72` | `0x3065` | 1200 Hz |
+| `REG_58` | `0x20C3` | bits 15-13 = 1: FFSK 1200/1800 transmit; bits 7-6 = 3, bandwidth 1, FSK on |
+| `REG_5A`, `REG_5B` | a flag as line levels, twice | 32-bit sync word; with order 0 and the line starting at mark, `0x0101` |
+| `REG_5C` | `0xAA30` | no CRC of the chip's own |
+| `REG_5D` | (length − 1): low 8 bits << 8, high 3 bits << 5 | data bytes after the sync word, up to 2048 |
+| `REG_5E` | `0x0204` | TX FIFO "almost empty" level 64 words (not used: the FIFO is topped up by the clock) |
+| `REG_59` | `0x8068`, `0x0068`, then `0x0868` | clear the TX FIFO, then 7-byte preamble and 32-bit sync word; TX on |
+| `REG_3F` / `REG_02` | bit 15 | FSK TX done |
+
+The chip adds a preamble, the sync word and its data bytes as raw bits: no NRZI, no bit stuffing, no flags. So
+`fsktx.c` turns the frame into line levels with `AX25_TxNext` (flags, stuffing, NRZI) and packs eight to a byte, two
+bytes to a FIFO word. Which byte of a word and which bit of a byte go out first is not known; Beken's list
+(the preamble is 0xAA or 0x55 by the top bit of sync byte 0) points at the high byte and the high bit first (order 0).
+The 128-word FIFO holds 256 bytes, about 1.7 s; a longer packet is topped up from the elapsed time (1200 bits/s,
+counted conservatively), not from the almost-empty interrupt.
+
+**The tones.** REG_58 offers FFSK 1200/1800 (mode 1) and 1200/2400 (mode 3) for transmit; Bell 202 is 1200/2200.
+On the UV-K5, which has the same chip, the TA1JS APRS firmware (bcanata/uv-k5-firmware-ta1js, Apache-2.0) measured
+1200 and 1800 Hz on the air in mode 1 and no space tone at all in mode 3. Dire Wolf decoded its 1200/1800 packets on
+its outermost slicer only, with unequal tone levels; a Kenwood TH-D75 decoded none; software iGates did pass some on.
+NRZI does not care which tone is which, so a demodulator that tolerates 1800 for 2200 can decode it. This is why it
+is an option beside the tone generator, not in its place.
+
+Open: whether REG_71 (the 2200 Hz word in the receive profile) has any say over the transmit tones is not known; if
+it does, 1200/2200 through the modem may be possible. Finding out needs a radio and a second receiver.
+
 ### BK4819 pins (JieLi GPIO numbers, via `sub_01E0019C(pin)` → port registers)
 
 | Signal | GPIO number | Port pin (if JieLi numbering PA=0, PB=16, PC=32) |
