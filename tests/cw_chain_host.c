@@ -123,6 +123,9 @@ static uint8_t mic_gain = 0xFF;
 void BK4819_SetMicGain(uint8_t g) { mic_gain = g; }
 void BK4819_SetAF(BK4819_AF_t a) { af = a; }
 bool BK4819_FskRxActive(void) { return false; }
+/* radio/fsktx.c's: RADIO_SendFfsk is linked, never called in the CW chain */
+bool FSKTX_Send(const uint8_t *f, unsigned n, unsigned pre, uint8_t o) { (void)f; (void)n; (void)pre; (void)o; return false; }
+void FSKTX_Refused(void) {}
 /* tones sent while transmitting: the pairs written, in order */
 static int tx_tones_on, tx_mon, tx_log_n;
 static uint16_t tx_w1, tx_w2, tx_log[8][2];

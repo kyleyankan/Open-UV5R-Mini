@@ -42,6 +42,7 @@ static uint32_t    s_t;                  /* SYSTEM_Ms of the last arming or sync
 static uint16_t    s_raw[FSKRX_RAW];
 static uint8_t     s_raw_i, s_raw_n;
 static uint16_t    s_fix_hi, s_fix_lo;   /* a fixed sync word (debug), 0 = the AX.25 flags */
+static uint8_t     s_learned = 0xFF;     /* FSKRX_LearnedOrder */
 
 static void arm(void)
 {
@@ -98,6 +99,11 @@ void FSKRX_SetSync(uint16_t hi, uint16_t lo)
 bool FSKRX_Inverted(void)
 {
 	return false;
+}
+
+uint8_t FSKRX_LearnedOrder(void)
+{
+	return s_learned;
 }
 
 #if MON_ENABLE
@@ -201,6 +207,7 @@ static unsigned word(uint16_t w)
 		if (got) {
 			n = got;
 			s_st.order = (uint8_t)k;
+			s_learned = (uint8_t)k;
 			s_st.frames++;
 #if MON_ENABLE
 			{

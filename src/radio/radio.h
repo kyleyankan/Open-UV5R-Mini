@@ -126,6 +126,9 @@ bool         RADIO_TxTone(uint8_t code, bool monitor);
 bool         RADIO_TxPitch(uint16_t hz1, uint16_t hz2);
 void         RADIO_TxToneOff(void);
 bool         RADIO_SendAfsk(const uint8_t *frame, unsigned len, unsigned pre_flags);   /* APRS, while transmitting */
+/* APRS through the BK4819's FFSK modem (1200/1800 Hz, not Bell 202: radio/fsktx.h), while transmitting; order 0-3 or
+ * FSKTX_ORDER_AUTO (0xFF). Experimental: apps reach it through SYS_Feature(SYS_FEATURE_FSKTX, ...). */
+bool         RADIO_SendFfsk(const uint8_t *frame, unsigned len, unsigned pre_flags, uint8_t order);
 void         RADIO_TxToneSilence(void);        /* between the codes of a sequence (generator left on) */
 bool         RADIO_TxToneOn(void);
 /* Roger beep at the end of transmit (stock sub_01E4DCC2): 1000 Hz then 850 Hz, 40 ms each, mic out. Blocks 80 ms. */

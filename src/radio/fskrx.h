@@ -41,5 +41,8 @@ unsigned FSKRX_Raw(uint16_t *out);
 /* a fixed sync word instead of the AX.25 flags (0, 0 = the flags again); takes effect at once */
 void FSKRX_SetSync(uint16_t hi, uint16_t lo);
 bool FSKRX_Inverted(void);               /* retained for app ABI; the inverted sync word is not used */
+/* The byte/bit order (0-3, as FskRxStat_t.order) of the last good frame since power-on, 0xFF none: what FSKRX_Start
+ * does not clear. radio/fsktx.c sends in it (FSKTX_ORDER_AUTO): the chip's FIFO is likely the same both ways. */
+uint8_t FSKRX_LearnedOrder(void);
 
 #endif

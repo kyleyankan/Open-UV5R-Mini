@@ -371,6 +371,65 @@ uint16_t BK4819_FskRead(void)
 	return BK4819_ReadRegister(BK4819_REG_5F);
 }
 
+/* FSK transmitter (APRS through the modem, experimental). Nothing here is from stock either: the register meanings
+ * are Beken's register list (REG-BK4819-E02 V1.1) and the UV-K5 community's FFSK transmit code (MDC1200, AIRCOPY):
+ *   REG_58 15-13  TX mode: 0 FSK 1.2K/2.4K (direct FM, no tones), 1 FFSK 1200/1800, 3 FFSK 1200/2400, 5 NOAA SAME
+ *   REG_59 15     clear the TX FIFO; 11 TX on; 9 invert the TX data; 7-4 preamble bytes - 1; 3 sync word 32 bits
+ *   REG_5D        the data length - 1: bits 15-8 its low 8 bits, 7-5 its high 3 bits (up to 2048 bytes)
+ *   REG_5E 9-3    the TX FIFO's "almost empty" level (of 128 words); 2-0 the RX FIFO's "almost full" level
+ *   REG_5F        the FIFO, 16 bits a write
+ *   REG_02 / 3F   15 FSK TX done, 14 TX FIFO almost empty
+ * The chip sends the preamble (0xAA or 0x55, picked by the top bit of sync byte 0), the sync word (REG_5A high byte
+ * first), then the data from the FIFO, as raw bits. Only "TX done" is used: radio/fsktx.c tops the FIFO up by the
+ * clock. The order of the writes is that of TEXT's transmitter (app/textcore.c transmit()), which sends this chip's
+ * FSK packets on radios: the modem set (FskTxOn), 30 ms, the FIFO cleared (FskTxClear), 20 ms, the words, TX on. The
+ * two waits are the caller's (radio/fsktx.c), so this driver keeps to register writes. */
+void BK4819_FskTxOn(const BK4819_FskTxCfg_t *cfg, uint16_t sync_hi, uint16_t sync_lo, uint16_t len)
+{
+	uint16_t n = (uint16_t)(len - 1u);
+
+	BK4819_WriteRegister(BK4819_REG_70, cfg->tx_gain);
+	BK4819_WriteRegister(BK4819_REG_72, cfg->tx_tone_word);
+	BK4819_WriteRegister(BK4819_REG_58, cfg->tx_ctrl);
+	BK4819_WriteRegister(BK4819_REG_5A, sync_hi);
+	BK4819_WriteRegister(BK4819_REG_5B, sync_lo);
+	BK4819_WriteRegister(BK4819_REG_5C, cfg->tx_crc_word);
+	BK4819_WriteRegister(BK4819_REG_5D, (uint16_t)((n & 0xFFu) << 8 | (n >> 8 & 7u) << 5));
+	BK4819_WriteRegister(BK4819_REG_5E, (uint16_t)(64u << 3 | 4u));
+}
+
+void BK4819_FskTxClear(const BK4819_FskTxCfg_t *cfg)
+{
+	BK4819_WriteRegister(BK4819_REG_59, (uint16_t)(0x8000u | cfg->tx_preamble));   /* clear the TX FIFO */
+	BK4819_WriteRegister(BK4819_REG_59, cfg->tx_preamble);
+}
+
+void BK4819_FskTxWrite(uint16_t w)
+{
+	BK4819_WriteRegister(BK4819_REG_5F, w);
+}
+
+void BK4819_FskTxGo(const BK4819_FskTxCfg_t *cfg)
+{
+	BK4819_WriteRegister(BK4819_REG_02, 0);              /* clear any old interrupt and its vector */
+	(void)BK4819_ReadRegister(BK4819_REG_02);
+	s_flags &= (uint16_t)~BK4819_INT_FSK_TX_DONE;
+	BK4819_WriteRegister(BK4819_REG_3F, (uint16_t)(BK4819_ReadRegister(BK4819_REG_3F) | BK4819_INT_FSK_TX_DONE));
+	BK4819_WriteRegister(BK4819_REG_59, (uint16_t)(0x0800u | cfg->tx_preamble));   /* FSK TX on */
+}
+
+void BK4819_FskTxOff(void)
+{
+	BK4819_WriteRegister(BK4819_REG_59, 0x8000);         /* TX off, the FIFO cleared */
+	BK4819_WriteRegister(BK4819_REG_59, 0);
+	BK4819_WriteRegister(BK4819_REG_58, 0);
+	BK4819_WriteRegister(BK4819_REG_70, 0);
+	BK4819_WriteRegister(BK4819_REG_3F, (uint16_t)(BK4819_ReadRegister(BK4819_REG_3F) & ~BK4819_INT_FSK_TX_DONE));
+	BK4819_WriteRegister(BK4819_REG_02, 0);
+	(void)BK4819_ReadRegister(BK4819_REG_02);
+	s_flags &= (uint16_t)~BK4819_INT_FSK_TX_DONE;
+}
+
 /* Receive on: REG_37 0x1D0F, 0x9D1F on NRFB (stock sub_01E40D34), REG_30 off then 0xBFF1 (stock mode 1). */
 void BK4819_RxOn(void)
 {

@@ -106,6 +106,20 @@ void BK4819_TxTonePair(uint16_t a, uint16_t b)
 }
 void BK4819_TxTonesOff(void) { tx_tones_on = 0; tx_w1 = tx_w2 = 0; }
 void BK4819_TxMonitor(bool on) { tx_mon = on; reg30 = on ? 0xC3FA : 0xC1FE; }
+/* radio/fsktx.c's: the modem's own send (tests/fsktx_host.c); here only what RADIO_SendFfsk does around it */
+static int fsktx_sends, fsktx_refused;
+static uint8_t fsktx_mic, fsktx_order;
+static bool fsktx_tones;
+bool FSKTX_Send(const uint8_t *frame, unsigned len, unsigned pre_flags, uint8_t order)
+{
+	(void)frame; (void)len; (void)pre_flags;
+	fsktx_sends++;
+	fsktx_mic = mic_gain;
+	fsktx_order = order;
+	fsktx_tones = tx_tones_on || tx_mon;
+	return true;
+}
+void FSKTX_Refused(void) { fsktx_refused++; }
 void SYSTEM_DelayMs(uint32_t ms) { delay_ms += ms; }
 static uint32_t raw_clock, raw_step = 50u;
 static uint32_t raw_jump_at, raw_jump_by;
@@ -637,6 +651,21 @@ int main(void)
 		RADIO_TxTail();
 		CHECK(tail_mode == -1, "no tail unless transmitting");
 		CHECK(!tx_tones_on && !tx_mon && !RADIO_TxToneOn(), "transmit end stops a tone");
+
+		/* APRS through the modem (radio/fsktx.c): only while transmitting, a tone off first, the mic off meanwhile */
+		{
+			static const uint8_t f[20] = { 1 };
+			CHECK(!RADIO_SendFfsk(f, sizeof f, 8, 0xFF) && fsktx_sends == 0 && fsktx_refused == 1,
+			      "modem: nothing sent unless transmitting");
+			CHECK(RADIO_StartTx(), "modem: TX again");
+			RADIO_TxTone(19, true);
+			CHECK(RADIO_SendFfsk(f, sizeof f, 8, 0xFF) && fsktx_sends == 1 && fsktx_order == 0xFF,
+			      "modem: sent, the order handed on");
+			CHECK(!fsktx_tones && fsktx_mic == 0, "modem: the tone and its monitor off, the mic at 0 while it sends");
+			CHECK(mic_gain == CALIB_MicGain() && reg30 == 0xC1FE && !RADIO_TxToneOn(),
+			      "modem: the mic back after (%u), still transmitting", mic_gain);
+			RADIO_EndTx();
+		}
 	} else
 		CHECK(!RADIO_ENABLE_TX, "TX at 145.52 MHz");
 

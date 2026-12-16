@@ -104,6 +104,23 @@ void     BK4819_FskRxOff(void);
 bool     BK4819_FskRxArmed(void);                        /* the chip still has FSK RX enabled */
 bool     BK4819_FskRxActive(void);                       /* our FSK receive has not been stopped */
 uint16_t BK4819_FskRead(void);
+/* FSK transmitter (APRS through the modem, experimental: radio/fsktx.c holds the profile; not tried on a radio). */
+#define BK4819_INT_FSK_TX_DONE   (1u << 15)
+typedef struct {
+	uint16_t tx_ctrl;        /* REG_58: TX mode (bits 15-13: 1 = FFSK 1200/1800, 3 = 1200/2400), bits 7-6, FSK on */
+	uint16_t tx_preamble;    /* REG_59: preamble length (bits 7-4) and sync word length (bit 3) */
+	uint16_t tx_gain;        /* REG_70: tone 2/FSK enable (bit 7) and tuning gain (bits 6-0): the deviation */
+	uint16_t tx_tone_word;   /* REG_72: TONE2/FSK frequency control word (1200 Hz) */
+	uint16_t tx_crc_word;    /* REG_5C: CRC option, 0xAA30 = no CRC */
+} BK4819_FskTxCfg_t;
+/* Set up a packet of len bytes (1-2048) after the preamble and sync word; wait 30 ms, BK4819_FskTxClear (the TX
+ * FIFO emptied), wait 20 ms; then up to 128 words with BK4819_FskTxWrite, BK4819_FskTxGo to send, BK4819_INT_FSK_TX_DONE (BK4819_TakeFlags) when it has gone out,
+ * BK4819_FskTxOff after. The transmitter must be keyed. */
+void     BK4819_FskTxOn(const BK4819_FskTxCfg_t *cfg, uint16_t sync_hi, uint16_t sync_lo, uint16_t len);
+void     BK4819_FskTxClear(const BK4819_FskTxCfg_t *cfg);
+void     BK4819_FskTxWrite(uint16_t w);
+void     BK4819_FskTxGo(const BK4819_FskTxCfg_t *cfg);
+void     BK4819_FskTxOff(void);
 void     BK4819_RxOn(void);
 void     BK4819_Sleep(void);
 void     BK4819_SetCtcss(uint16_t tenths, uint8_t level);

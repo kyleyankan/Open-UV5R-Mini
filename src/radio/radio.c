@@ -1,5 +1,6 @@
 /* Open-UV5R-Mini: the radio core. See radio/radio.h. */
 #include "radio/ax25.h"
+#include "radio/fsktx.h"
 #include "radio/radio.h"
 #if APP_FM_ENABLE
 #include "platform/jl_sdk/fmrx.h"
@@ -915,6 +916,14 @@ const char *RADIO_CwTxRefusalAt(uint32_t freq)
 
 bool RADIO_TxAllowed(void) { return RADIO_TxRefusal() == 0; }
 
+/* the calibrated mic gain, moved by the MIC GAIN setting (one chip step a notch) and kept inside the chip's field */
+static uint8_t mic_gain(void)
+{
+	int g = (int)CALIB_MicGain() + (int)(gRadioMicTrim > 30u ? 15u : gRadioMicTrim) - 15;
+
+	return (uint8_t)(g < 0 ? 0 : g > (int)gVariant.mic_mask ? (int)gVariant.mic_mask : g);
+}
+
 bool RADIO_StartTx(void)
 {
 	if (s_state == RADIO_TX || s_cw_tx.active || !RADIO_TxAllowed())
@@ -934,12 +943,7 @@ bool RADIO_StartTx(void)
 	BK4819_SetFilterBandwidth(gVfo.narrow);
 	front_end(band_of(tx_freq()), true);
 	css_set(gVfo.tx_tone);
-	{
-		/* the calibrated gain, moved by the MIC GAIN setting (one chip step a notch) and kept inside the chip's field */
-		int g = (int)CALIB_MicGain() + (int)(gRadioMicTrim > 30u ? 15u : gRadioMicTrim) - 15;
-
-		BK4819_SetMicGain((uint8_t)(g < 0 ? 0 : g > (int)gVariant.mic_mask ? (int)gVariant.mic_mask : g));
-	}
+	BK4819_SetMicGain(mic_gain());
 	BK4819_TxMute(false);
 	BK4819_TxOn();
 	BK4819_SetPa(CALIB_PaBias(tx_freq(), gVfo.power), CALIB_PaGain(gVfo.power));
@@ -1299,6 +1303,26 @@ bool RADIO_SendAfsk(const uint8_t *frame, unsigned len, unsigned pre_flags)
 	}
 	RADIO_TxToneOff();
 	return true;
+}
+
+/* An AX.25 frame through the BK4819's own FFSK modem (radio/fsktx.c), while transmitting: the other way to send APRS,
+ * beside RADIO_SendAfsk. The chip's modem sends 1200/1800 Hz, not Bell 202's 1200/2200 (radio/fsktx.h), so this is
+ * an experiment an app offers as a choice. The microphone is off meanwhile, as for TEXT (app/textcore.c), and not
+ * heard locally. order: 0-3 or FSKTX_ORDER_AUTO. Blocks for the whole packet. */
+bool RADIO_SendFfsk(const uint8_t *frame, unsigned len, unsigned pre_flags, uint8_t order)
+{
+	bool ok;
+
+	if (s_state != RADIO_TX || s_cw_tx.active) {
+		FSKTX_Refused();
+		return false;
+	}
+	pitch_off();
+	RADIO_TxToneOff();
+	BK4819_SetMicGain(0);
+	ok = FSKTX_Send(frame, len, pre_flags, order);
+	BK4819_SetMicGain(mic_gain());
+	return ok;
 }
 
 /* Any two pitches on the channel, for apps: the two tone generators in the stock sidetone mode (microphone out, heard
