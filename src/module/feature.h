@@ -28,6 +28,7 @@
 #define SYS_FEATURE_MEMORY 9u         /* app/memory.h: MemoryFeature_t, revision MEMORY_FEATURE_REV */
 #define SYS_FEATURE_ZONE 10u          /* app/zone.h: ZoneFeature_t, revision ZONE_FEATURE_REV */
 #define SYS_FEATURE_THEME 11u         /* ui/theme.h: ThemeFeature_t, revision THEME_FEATURE_REV */
+#define SYS_FEATURE_FSKTX 12u         /* radio/fsktx.h: FskTxFeature_t, revision FSKTX_FEATURE_REV */
 
 /* The table for id, or NULL: no such feature, or its revision is older than min_rev. */
 const void *SYS_Feature(uint16_t id, uint16_t min_rev);

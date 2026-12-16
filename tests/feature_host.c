@@ -19,6 +19,7 @@
 #include "app/zone.h"
 #include "app/serial.h"
 #include "ui/theme.h"
+#include "radio/fsktx.h"
 #include "module/feature.h"
 
 static int fails;
@@ -85,6 +86,15 @@ bool THEME_SysFontSet(unsigned slot) { (void)slot; return false; }
 bool UFONT_SlotInfo(unsigned slot, char name[17], uint8_t *w, uint8_t *h)
 { (void)slot; (void)name; (void)w; (void)h; return false; }
 
+/* radio.c's RADIO_SendFfsk and radio/fsktx.c's stat: the table hands them out (tests/fsktx_host.py and
+ * tests/radio_host.py test what they do) */
+static unsigned s_ffsk_len;
+static uint8_t  s_ffsk_order;
+static const FskTxStat_t s_ffsk_stat = { 7, 0, 100, 0, FSKTX_OK };
+bool RADIO_SendFfsk(const uint8_t *frame, unsigned len, unsigned pre, uint8_t order)
+{ (void)frame; (void)pre; s_ffsk_len = len; s_ffsk_order = order; return false; }
+const FskTxStat_t *FSKTX_Stat(void) { return &s_ffsk_stat; }
+
 /* app/light.c's: this test asks what SYS_Feature hands out, not what the lamps do (tests/feature_host.py builds
  * the table; the drivers are the firmware's) */
 static bool s_lamp, s_back, s_red, s_green;
@@ -148,6 +158,18 @@ int main(void)
 	ok(th && th->size == sizeof(ThemeFeature_t) && th->rev == THEME_FEATURE_REV,
 	   "the theme feature, at its revision and size");
 	ok(SYS_Feature(SYS_FEATURE_THEME, THEME_FEATURE_REV + 1) == 0, "a newer theme revision: NULL");
+
+	{
+		const FskTxFeature_t *fx = SYS_Feature(SYS_FEATURE_FSKTX, FSKTX_FEATURE_REV);
+		static const uint8_t frame[20];
+
+		ok(fx && fx->size == sizeof(FskTxFeature_t) && fx->rev == FSKTX_FEATURE_REV,
+		   "the modem transmit feature, at its revision and size");
+		ok(SYS_Feature(SYS_FEATURE_FSKTX, FSKTX_FEATURE_REV + 1) == 0, "a newer modem transmit revision: NULL");
+		ok(fx && !fx->send(frame, sizeof frame, 8, FSKTX_ORDER_AUTO) && s_ffsk_len == sizeof frame &&
+		   s_ffsk_order == FSKTX_ORDER_AUTO, "its send is the system's RADIO_SendFfsk");
+		ok(fx && fx->stat() == &s_ffsk_stat, "and its stat FSKTX_Stat");
+	}
 	ok(th && th->get(3) == 0 && s_theme_role == 3, "the table's get is the system's THEME_Get");
 	ok(th && th->set(colors, THEME_COUNT) == false && s_theme_set == THEME_COUNT,
 	   "and its set is the system's THEME_Set");

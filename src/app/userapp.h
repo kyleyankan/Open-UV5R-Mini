@@ -26,6 +26,7 @@ extern "C" {
 #include "driver/st7735s.h"
 #include "driver/system.h"
 #include "driver/wire.h"
+#include "radio/fsktx.h"
 #include "radio/radio.h"
 #include "store/channels.h"
 #include "ui/helper.h"

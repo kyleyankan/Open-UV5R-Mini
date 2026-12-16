@@ -11,6 +11,8 @@
 #include "app/rf.h"
 #include "app/serial.h"
 #include "app/zone.h"
+#include "radio/fsktx.h"
+#include "radio/radio.h"
 #include "ui/theme.h"
 #include "ui/userfont.h"
 
@@ -136,6 +138,15 @@ static const ThemeFeature_t THEME_FEATURE = {
 	.sysfont_set = THEME_SysFontSet,
 };
 
+/* APRS through the BK4819's FFSK modem (radio/fsktx.c), beside RADIO_SendAfsk: experimental, so an app asks for it and
+ * offers it as a choice. */
+static const FskTxFeature_t FSKTX_FEATURE = {
+	.size = sizeof(FskTxFeature_t),
+	.rev = FSKTX_FEATURE_REV,
+	.send = RADIO_SendFfsk,
+	.stat = FSKTX_Stat,
+};
+
 static const struct {
 	uint16_t    id;
 	const void *table;
@@ -153,6 +164,7 @@ static const struct {
 	{ SYS_FEATURE_MEMORY, &MEMORY_FEATURE },
 	{ SYS_FEATURE_ZONE, &ZONE_FEATURE },
 	{ SYS_FEATURE_THEME, &THEME_FEATURE },
+	{ SYS_FEATURE_FSKTX, &FSKTX_FEATURE },
 #if !INPUT_ENABLE
 	{ 0u, 0 },                            /* nothing more: SYS_Feature answers NULL for an id that is not here */
 #endif

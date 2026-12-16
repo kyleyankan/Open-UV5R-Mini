@@ -54,6 +54,8 @@ def main():
     rc |= ok('#include "app/light.h"' in ua, 'userapp.h: and the lights table (app/light.h)')
     rc |= ok('#include "app/zone.h"' in ua and '{ SYS_FEATURE_ZONE, &ZONE_FEATURE }' in read('src', 'module', 'feature.c'),
              'userapp.h and feature.c: an app sees the zone table')
+    rc |= ok('#include "radio/fsktx.h"' in ua and '{ SYS_FEATURE_FSKTX, &FSKTX_FEATURE }' in read('src', 'module', 'feature.c'),
+             'userapp.h and feature.c: an app sees the modem transmit table')
     ih = read('src', 'app', 'input.h')
     rc |= ok('sizeof(InputEdge_t) == 8' in ih and 'sizeof(InputFeature_t) == 4 + 4 * INPUT_FEATURE_MEMBERS' in ih,
              'input.h: the table and an edge keep their size where an app reads them')

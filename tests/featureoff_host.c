@@ -14,6 +14,7 @@
 #include "app/zone.h"
 #include "app/serial.h"
 #include "ui/theme.h"
+#include "radio/fsktx.h"
 
 static int fails;
 
@@ -71,6 +72,8 @@ unsigned THEME_FontGet(void) { return 0; }
 bool THEME_FontSet(unsigned slot) { (void)slot; return false; }
 unsigned THEME_SysFontGet(void) { return 0; }
 bool THEME_SysFontSet(unsigned slot) { (void)slot; return false; }
+bool RADIO_SendFfsk(const uint8_t *f, unsigned n, unsigned pre, uint8_t o) { (void)f; (void)n; (void)pre; (void)o; return false; }
+const FskTxStat_t *FSKTX_Stat(void) { return 0; }
 bool UFONT_SlotInfo(unsigned slot, char name[17], uint8_t *w, uint8_t *h)
 { (void)slot; (void)name; (void)w; (void)h; return false; }
 
@@ -100,6 +103,7 @@ int main(void)
 	ok(SYS_Feature(SYS_FEATURE_LIGHT, LIGHT_FEATURE_REV) != 0, "so are the lights, so the core can always clear them");
 	ok(SYS_Feature(SYS_FEATURE_ZONE, ZONE_FEATURE_REV) != 0, "so is the zone table");
 	ok(SYS_Feature(SYS_FEATURE_THEME, THEME_FEATURE_REV) != 0, "and the theme's");
+	ok(SYS_Feature(SYS_FEATURE_FSKTX, FSKTX_FEATURE_REV) != 0, "and the modem transmit table");
 
 	printf(fails ? "FAIL: %d\n" : "all ok\n", fails);
 	return fails ? 1 : 0;

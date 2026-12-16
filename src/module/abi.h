@@ -21,6 +21,7 @@
 #include "module/loader.h"
 #include "module/map.h"
 #include "platform/jl_sdk/bt_le.h"
+#include "radio/fsktx.h"
 #include "radio/radio.h"
 #include "store/channels.h"
 #include "ui/textentry.h"
@@ -65,6 +66,8 @@ _Static_assert(sizeof(void *) != 4 || (sizeof(ZoneFeature_t) == 12 && offsetof(Z
                "ZoneFeature_t changed: an app built against the old one reads it wrong");
 _Static_assert(sizeof(void *) != 4 || (sizeof(ThemeFeature_t) == 36 && offsetof(ThemeFeature_t, size) == 0 && offsetof(ThemeFeature_t, rev) == 2 && offsetof(ThemeFeature_t, get) == 4 && offsetof(ThemeFeature_t, set) == 8 && offsetof(ThemeFeature_t, reset) == 12 && offsetof(ThemeFeature_t, font_get) == 16 && offsetof(ThemeFeature_t, font_set) == 20 && offsetof(ThemeFeature_t, font_info) == 24 && offsetof(ThemeFeature_t, sysfont_get) == 28 && offsetof(ThemeFeature_t, sysfont_set) == 32),
                "ThemeFeature_t changed: an app built against the old one reads it wrong");
+_Static_assert(sizeof(void *) != 4 || (sizeof(FskTxFeature_t) == 12 && offsetof(FskTxFeature_t, size) == 0 && offsetof(FskTxFeature_t, rev) == 2 && offsetof(FskTxFeature_t, send) == 4 && offsetof(FskTxFeature_t, stat) == 8),
+               "FskTxFeature_t changed: an app built against the old one reads it wrong");
 _Static_assert(sizeof(void *) != 4 || (sizeof(ModRow_t) == 16 && offsetof(ModRow_t, def) == 0 && offsetof(ModRow_t, name) == 4 && offsetof(ModRow_t, ver) == 8 && offsetof(ModRow_t, size) == 10 && offsetof(ModRow_t, id) == 12 && offsetof(ModRow_t, flags) == 13 && offsetof(ModRow_t, shelf) == 14),
                "ModRow_t changed: an app built against the old one reads it wrong");
 _Static_assert(sizeof(void *) != 4 || (sizeof(TextEntry_t) == 16 && offsetof(TextEntry_t, buf) == 0 && offsetof(TextEntry_t, max) == 4 && offsetof(TextEntry_t, len) == 5 && offsetof(TextEntry_t, kind) == 6 && offsetof(TextEntry_t, numbers) == 7 && offsetof(TextEntry_t, tap_key) == 8 && offsetof(TextEntry_t, tap_i) == 9 && offsetof(TextEntry_t, tap_ms) == 12),

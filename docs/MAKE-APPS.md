@@ -280,6 +280,7 @@ const LaunchFeature_t  *launch = (const LaunchFeature_t *)SYS_Feature(SYS_FEATUR
 const MemoryFeature_t  *mem   = (const MemoryFeature_t *)SYS_Feature(SYS_FEATURE_MEMORY, MEMORY_FEATURE_REV);
 const ZoneFeature_t    *zone  = (const ZoneFeature_t *)SYS_Feature(SYS_FEATURE_ZONE, ZONE_FEATURE_REV);
 const ThemeFeature_t   *theme = (const ThemeFeature_t *)SYS_Feature(SYS_FEATURE_THEME, THEME_FEATURE_REV);
+const FskTxFeature_t   *fsk   = (const FskTxFeature_t *)SYS_Feature(SYS_FEATURE_FSKTX, FSKTX_FEATURE_REV);
 ```
 
 The full behaviour of a table is under [Features an app can do without](#features-an-app-can-do-without).
@@ -322,6 +323,8 @@ The full behaviour of a table is under [Features an app can do without](#feature
 | `theme` | `get` | the color of one role, `THEME_BG` to `THEME_WARN`, in the order of the `COLOR_*` macros; 0 for a role that is not there | `uint16_t bg = theme->get(THEME_BG);` |
 | `theme` | `set` | all ten colors (`THEME_COUNT`) in `THEME_*` order; false, and nothing changed, when the count is not 10 or a color would be unreadable on `THEME_BG` | `uint16_t c[THEME_COUNT] = { COLOR_BG, COLOR_BAR, COLOR_TEXT, COLOR_DIM, COLOR_FAINT, COLOR_ACCENT, COLOR_INFO, COLOR_RX, COLOR_TX, COLOR_WARN }; theme->set(c, THEME_COUNT);` |
 | `theme` | `reset` | the defaults, written over the record | `theme->reset();` |
+| `fsktx` | `send` | an AX.25 frame (with its FCS) through the chip's FFSK modem while transmitting; blocks for the packet; true if every word reached the chip | `fsk->send(f, n, 36, FSKTX_ORDER_AUTO);` |
+| `fsktx` | `stat` | the last send: bytes, FIFO top-ups, time, the order and the result (`FSKTX_OK` ...) | `const FskTxStat_t *s = fsk->stat();` |
 
 ## The interface, and what a system promises
 
@@ -380,6 +383,7 @@ can check for it and do without at run time — but what that takes to *install*
 | 9 | `MemoryFeature_t` (`app/memory.h`) | save and remove memory channels |
 | 10 | `ZoneFeature_t` (`app/zone.h`) | which zone each side is in, and set the selected side's |
 | 11 | `ThemeFeature_t` (`ui/theme.h`) | the screen's ten colors: read one, set them all, reset to the defaults; the channel name's font (revision 2) and the menus' font (revision 3) |
+| 12 | `FskTxFeature_t` (`radio/fsktx.h`) | APRS through the BK4819's own FSK modem (FFSK 1200/1800 Hz, experimental): send a frame, read how the last one went |
 
 Every table starts with its own `size` and `rev` (both `uint16_t`), and members are only ever added at the end: an app
 compares `f->size` with the end of the members it uses (the `offsetof` of the last one plus its size, as
@@ -566,6 +570,24 @@ and writes them.
 The colors and the two font slots are kept in the radio's external flash and survive a restart. An app that was built into the system, or
 installed from the page, keeps the colors it was written with: its own `COLOR_*` are the defaults, not the radio's.
 Holding EXIT at power-on starts with the defaults and leaves the record alone.
+
+### APRS through the FSK modem
+
+`SYS_FEATURE_FSKTX` (`FskTxFeature_t`, `radio/fsktx.h`). Experimental, and not yet tried on a radio. `RADIO_SendAfsk`
+sends Bell 202 (1200/2200 Hz) by switching the tone generator at every bit; this table sends the same frame through
+the chip's FFSK transmitter, which clocks the bits out of its own FIFO. That transmitter offers 1200/1800 Hz and
+1200/2400 Hz only, not 2200, so it is an option beside `RADIO_SendAfsk`, not a replacement: on the UV-K5 (the same
+chip) Dire Wolf decoded 1200/1800 packets on its outermost slicer only, and a Kenwood TH-D75 decoded none.
+
+- `send(frame, len, pre_flags, order)` takes a frame as `AX25_BuildUi` makes it (with its FCS), `pre_flags` flags
+  before it (36 is the APRS app's) and the order the chip puts bits on the air: 0 to 3, or `FSKTX_ORDER_AUTO`, the
+  order this radio's own receiver last decoded a frame in, else 0. Call it between `RADIO_StartTx` and `RADIO_EndTx`;
+  it blocks for the whole packet (about a second for a position report) and turns the microphone off around it. False,
+  with nothing sent, when the radio is not transmitting, a CW key is down, the frame is empty or the packet would be
+  longer than 2048 bytes; false after sending when the chip stopped before every word was handed over.
+- `stat()` is the last send: `bytes` after the sync word, `refills` (FIFO top-ups), `ms` from the start to the chip's
+  "TX done", the `order` used and `result`: `FSKTX_OK`, `FSKTX_NO_DONE` (every word handed over, no "TX done"),
+  `FSKTX_SHORT` (it stopped early), `FSKTX_REFUSED` or `FSKTX_NONE` (nothing sent since power-on).
 
 ### What happens when an app goes
 

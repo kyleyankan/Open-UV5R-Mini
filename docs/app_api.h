@@ -21,6 +21,7 @@
 #define SYS_FEATURE_MEMORY 9u         /* app/memory.h: MemoryFeature_t, revision MEMORY_FEATURE_REV */
 #define SYS_FEATURE_ZONE 10u          /* app/zone.h: ZoneFeature_t, revision ZONE_FEATURE_REV */
 #define SYS_FEATURE_THEME 11u         /* ui/theme.h: ThemeFeature_t, revision THEME_FEATURE_REV */
+#define SYS_FEATURE_FSKTX 12u         /* radio/fsktx.h: FskTxFeature_t, revision FSKTX_FEATURE_REV */
 
 /* app/appdata.h */
 #define APPDATA_MAX        256u        /* bytes an app may keep */
@@ -152,6 +153,18 @@ typedef struct {
 	 * channel. */
 	bool     (*set)(unsigned zone);
 } ZoneFeature_t;
+
+/* radio/fsktx.h */
+#define FSKTX_FEATURE_REV 1u
+/* The table an app reads through SYS_Feature (module/feature.h, SYS_FEATURE_FSKTX): APRS through the chip's FFSK
+ * modem, 1200/1800 Hz, beside RADIO_SendAfsk's Bell 202. send: while transmitting (RADIO_StartTx), blocks for the
+ * packet; order 0-3 or FSKTX_ORDER_AUTO (0xFF). stat: how the last send went (FskTxStat_t, radio/fsktx.h). */
+typedef struct {
+	uint16_t size;
+	uint16_t rev;                        /* FSKTX_FEATURE_REV */
+	bool (*send)(const uint8_t *frame, unsigned len, unsigned pre_flags, uint8_t order);   /* RADIO_SendFfsk */
+	const FskTxStat_t *(*stat)(void);    /* FSKTX_Stat */
+} FskTxFeature_t;
 
 /* ui/theme.h */
 #define THEME_FEATURE_REV 3u
