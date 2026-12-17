@@ -21,6 +21,9 @@
  *   !rb A N                   N bytes (up to 256)
  *   !bk R [V]                 read (or write) BK4819 register R (hex)
  *   !bkdump                   BK4819 registers 00-7F
+ *   !fsk [R V]                the FSK receive profile, and its counts (syncs done words frames bad), all hex; with R V
+ *                             set a field first (R: the register it goes to) and re-arm (debug builds, radio/fskrx.h)
+ *   !fsk rearm MS             re-arm the FSK receiver every MS ms (decimal) while no packet is read, 0 = never (debug)
  *   !key K [MS]               hold key K for MS ms (default 120) as if pressed: 0-9 * # MENU UP DOWN EXIT VM AB LAMP EQ;
  *                             MS 800 gives the held (long) action
  *   !app ...                  to the open app (the APRS app: !app help)

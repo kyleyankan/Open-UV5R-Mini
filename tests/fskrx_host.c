@@ -14,11 +14,20 @@ static int fails;
 static uint32_t now;
 static uint16_t flags, fifo[2048];
 static unsigned nfifo, rdfifo, arms;
+#if DEBUGGING
+static bool carrier;
+static uint16_t last_ctrl, last_pre;
+static char last_event[64];
+#endif
 
 uint32_t SYSTEM_Ms(void) { return now; }
 void BK4819_FskRxOn(const BK4819_FskRxCfg_t *cfg, uint16_t hi, uint16_t lo, uint8_t len, uint8_t full)
 {
 	(void)cfg; (void)hi; (void)lo; (void)len; (void)full;
+#if DEBUGGING
+	last_ctrl = cfg->rx_ctrl;
+	last_pre = cfg->rx_preamble;
+#endif
 	arms++;
 }
 void BK4819_FskRxOff(void) {}
@@ -30,6 +39,18 @@ uint16_t BK4819_TakeFlags(uint16_t mask)
 	return f;
 }
 uint16_t BK4819_FskRead(void) { return rdfifo < nfifo ? fifo[rdfifo++] : 0xFFFFu; }
+
+#if DEBUGGING
+/* the debug build's extras (FSKRX_SetReg, the re-arm timer, the carrier and sync events) */
+#include "app/monitor.h"
+#include "radio/radio.h"
+bool RADIO_Carrier(void) { return carrier; }
+uint16_t BK4819_GetRSSI(void) { return 123; }
+void MON_Event(const char *kind, const char *text)
+{
+	snprintf(last_event, sizeof last_event, "%s %s", kind, text);
+}
+#endif
 
 /* 16 tone-level bits as one FIFO word, in the serialization receiver k expects (word() in fskrx.c) */
 static uint16_t pack16(const uint8_t *b, unsigned k)
@@ -162,8 +183,59 @@ int main(void)
 	CHECK(arms == 1, "stale RX_DONE re-armed %u times", arms - 1u);
 	CHECK(FSKRX_Stat()->done == done0, "stale RX_DONE counted");
 
-	/* FIFO 0xFFFF/0x0000 words are skipped, not passed as bits */
 	FSKRX_Stop();
+
+#if DEBUGGING
+	{
+		uint16_t v = 0;
+
+		/* a profile field set from the monitor re-arms with it; unknown registers are refused */
+		now = 0; flags = 0; nfifo = rdfifo = 0; arms = 0; carrier = false;
+		FSKRX_Start(FSKRX_MODE_APRS);
+		CHECK(FSKRX_GetReg(0x58, &v) && v == 0x33C3u && last_ctrl == 0x33C3u, "58 starts at %04X", v);
+		CHECK(FSKRX_SetReg(0x58, 0x33C7u) && arms == 2u && last_ctrl == 0x33C7u, "58 set: arms %u ctrl %04X",
+		      arms, last_ctrl);
+		CHECK(FSKRX_SetReg(0x59, 0xF018u) && last_pre == 0x0018u, "59 kept bits 11-0 only: %04X", last_pre);
+		CHECK(!FSKRX_SetReg(0x5A, 1) && !FSKRX_GetReg(0x00, &v) && arms == 3u, "an unknown register was taken");
+		CHECK(FSKRX_SetReg(0x58, 0x33C3u) && FSKRX_SetReg(0x59, 0x0068u), "profile put back");
+
+		/* the carrier and sync events, with the time from one to the other */
+		arms = 0;
+		(void)FSKRX_Poll(&got);
+		carrier = true; now = 1000;
+		(void)FSKRX_Poll(&got);
+		CHECK(!strcmp(last_event, "fsk car 1 123"), "carrier event: %s", last_event);
+		now = 1250; flags |= BK4819_INT_FSK_SYNC;
+		(void)FSKRX_Poll(&got);
+		CHECK(!strcmp(last_event, "fsk sync 250 123"), "sync event: %s", last_event);
+		now = 1700;                      /* no words: the tail path ends it and re-arms */
+		(void)FSKRX_Poll(&got);
+		CHECK(arms == 1u, "tail re-armed %u times", arms);
+		carrier = false; now = 2000;
+		(void)FSKRX_Poll(&got);
+		CHECK(!strcmp(last_event, "fsk car 0 1000"), "carrier end event: %s", last_event);
+
+		/* the re-arm timer: off by default, then every MS while no packet is read, never inside one */
+		arms = 0; now = 10000;
+		(void)FSKRX_Poll(&got);
+		CHECK(arms == 0u, "re-armed with the timer off");
+		FSKRX_SetRearm(300);
+		CHECK(FSKRX_Rearm() == 300u, "rearm reads %u", FSKRX_Rearm());
+		(void)FSKRX_Poll(&got);
+		CHECK(arms == 1u, "timer re-armed %u times after a long wait", arms);
+		now += 299; (void)FSKRX_Poll(&got);
+		CHECK(arms == 1u, "re-armed before 300 ms");
+		now += 1; (void)FSKRX_Poll(&got);
+		CHECK(arms == 2u, "not re-armed at 300 ms (%u)", arms);
+		flags |= BK4819_INT_FSK_SYNC;
+		(void)FSKRX_Poll(&got);
+		now += 350; (void)FSKRX_Poll(&got);
+		CHECK(arms == 2u, "the timer re-armed inside a packet");
+		FSKRX_SetRearm(0);
+		FSKRX_Stop();
+		cases++;
+	}
+#endif
 	(void)cases;
 	printf("PASS: %u mocked FIFO captures\n", cases);
 	return fails ? 1 : 0;

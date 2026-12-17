@@ -45,4 +45,16 @@ bool FSKRX_Inverted(void);               /* retained for app ABI; the inverted s
  * does not clear. radio/fsktx.c sends in it (FSKTX_ORDER_AUTO): the chip's FIFO is likely the same both ways. */
 uint8_t FSKRX_LearnedOrder(void);
 
+#if DEBUGGING
+/* Debug builds only (the monitor's !fsk, app/monitor.c), to tune the receiver on the air. A field of the receive
+ * profile by the register it goes to: 58 59 70 71 72 5C 43 48 2B 54 55 75 (for 2B, the bits ORed in while receiving;
+ * for 59, bits 11-0). Setting one re-arms the receiver at once; false: no such field. FSKRX_SetRearm: re-arm this many
+ * ms after the last arming while no packet is being read, 0 = never (the default). These builds also send
+ * "#fsk car 1 RSSI" / "#fsk car 0 MS" when a signal comes and goes, and "#fsk sync MS RSSI" (MS since it came). */
+bool     FSKRX_GetReg(uint8_t reg, uint16_t *v);
+bool     FSKRX_SetReg(uint8_t reg, uint16_t v);
+void     FSKRX_SetRearm(uint16_t ms);
+uint16_t FSKRX_Rearm(void);
+#endif
+
 #endif

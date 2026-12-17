@@ -10,6 +10,9 @@
 #include "driver/bk4819.h"
 #include "driver/uart.h"
 #include "platform/jl_sdk/bt_le.h"
+#if DEBUGGING
+#include "radio/fskrx.h"
+#endif
 
 bool (*gMonApp)(const char *args);
 
@@ -349,6 +352,51 @@ static bool run(const char *s)
 		MON_Line(b);
 		return true;
 	}
+#if DEBUGGING
+	if (is(s, "fsk")) {                  /* the FSK receive profile (radio/fskrx.h): !fsk, !fsk R V, !fsk rearm MS */
+		static const uint8_t FSK_REGS[] = { 0x58, 0x59, 0x70, 0x71, 0x72, 0x5C, 0x43, 0x48, 0x2B, 0x54, 0x55, 0x75 };
+		const FskRxStat_t *st = FSKRX_Stat();
+		const uint16_t c5[5] = { st->syncs, st->done, st->words, st->frames, st->bad };
+		uint16_t f;
+
+		s = after(s);
+		if (is(s, "rearm")) {
+			s = after(s);
+			if (!dec(&s, &n))
+				return false;
+			FSKRX_SetRearm((uint16_t)(n > 60000u ? 60000u : n));
+		} else if (*s && (!hex(&s, &a) || a > 0xFFu || !hex(&s, &v) || !FSKRX_SetReg((uint8_t)a, (uint16_t)v)))
+			return false;
+		o = put(b, "@fsk");
+		for (unsigned i = 0; i < sizeof FSK_REGS; i++)
+			if (FSKRX_GetReg(FSK_REGS[i], &f)) {
+				*o++ = ' ';
+				o = phex(o, FSK_REGS[i], 2);
+				*o++ = '=';
+				o = phex(o, f, 4);
+			}
+		o = put(o, " rearm=");           /* decimal ms, as it is set */
+		{
+			char t[6];
+			unsigned k = 0, r = FSKRX_Rearm();
+
+			do
+				t[k++] = (char)('0' + r % 10u);
+			while ((r /= 10u) != 0 && k < sizeof t);
+			while (k)
+				*o++ = t[--k];
+			*o = 0;
+		}
+		MON_Line(b);
+		o = put(b, "@fsk syncs done words frames bad");   /* the counts since power-on */
+		for (unsigned i = 0; i < 5u; i++) {
+			*o++ = ' ';
+			o = phex(o, c5[i], 4);
+		}
+		MON_Line(b);
+		return true;
+	}
+#endif
 	if (is(s, "bkdump")) {
 		for (unsigned r = 0; r < 0x80u; r += 8u) {
 			o = phex(put(b, "@"), r, 2);
@@ -396,7 +444,7 @@ static void feed(Link_t *k, bool bt, const uint8_t *in, int got)
 					put(put(b, "@err "), s_why);
 					MON_Line(b);
 				} else
-					MON_Line(ok ? "@ok" : DEBUGGING ? "@err ? (ping state screen pic r w rb bk bkdump key app events up set boot)"
+					MON_Line(ok ? "@ok" : DEBUGGING ? "@err ? (ping state screen pic r w rb bk bkdump fsk key app events up set boot)"
 				                                : "@err ? (ping state screen pic bk bkdump key app events up set boot)");
 				s_on_bt = false;
 			}

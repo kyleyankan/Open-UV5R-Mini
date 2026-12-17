@@ -4,6 +4,9 @@
 #include "driver/system.h"
 #include "radio/ax25.h"
 #include "app/monitor.h"
+#if DEBUGGING
+#include "radio/radio.h"
+#endif
 
 /* The FIFO is 8 words deep. Reading exactly the almost-full threshold can leave it at the threshold when a
  * backlog has built up (e.g. 8 words queued, threshold 4, read 4), and then no further almost-full interrupt is
@@ -17,8 +20,13 @@
 /* The single receiver profile verified on the NRF V0.27 radio (BK4819 0x4819, 2026-12-15): FFSK 1200/2400,
  * 32-bit FEFE sync word, tone 1 at 2200 Hz, 1200 Hz bit clock, no chip CRC. The AF/IF values below bypass the AF Rx
  * filters and use the wide IF filter with the post-FM gain; they are kept here so gain and filter changes do not
- * touch the register sequence. */
-static const BK4819_FskRxCfg_t s_cfg = {
+ * touch the register sequence. A debug build can change it from the monitor (!fsk, FSKRX_SetReg). */
+#if DEBUGGING
+#define CFG_CONST
+#else
+#define CFG_CONST const
+#endif
+static CFG_CONST BK4819_FskRxCfg_t s_cfg = {
 	.rx_ctrl = 0x33C3u,          /* FFSK 1200/2400 RX, gain 3, bits 7-6 = 3, bandwidth 1, FSK on */
 	.rx_preamble = 0x0068u,      /* 7-byte preamble, 32-bit sync word */
 	.rx_tone_gain = 0x0000u,     /* no tone generators needed in FFSK receive */
@@ -43,6 +51,11 @@ static uint16_t    s_raw[FSKRX_RAW];
 static uint8_t     s_raw_i, s_raw_n;
 static uint16_t    s_fix_hi, s_fix_lo;   /* a fixed sync word (debug), 0 = the AX.25 flags */
 static uint8_t     s_learned = 0xFF;     /* FSKRX_LearnedOrder */
+#if DEBUGGING
+static uint16_t    s_rearm_ms;           /* FSKRX_SetRearm */
+static bool        s_car;                /* RADIO_Carrier at the last poll */
+static uint32_t    s_car_t;              /* SYSTEM_Ms when it came */
+#endif
 
 static void arm(void)
 {
@@ -106,6 +119,61 @@ uint8_t FSKRX_LearnedOrder(void)
 	return s_learned;
 }
 
+#if DEBUGGING
+static uint16_t *field(uint8_t reg)
+{
+	switch (reg) {
+	case 0x58: return &s_cfg.rx_ctrl;
+	case 0x59: return &s_cfg.rx_preamble;
+	case 0x70: return &s_cfg.rx_tone_gain;
+	case 0x71: return &s_cfg.rx_tone1_word;
+	case 0x72: return &s_cfg.rx_bitrate_word;
+	case 0x5C: return &s_cfg.rx_crc_word;
+	case 0x43: return &s_cfg.rx_if;
+	case 0x48: return &s_cfg.rx_af_gain;
+	case 0x2B: return &s_cfg.rx_af_bypass;
+	case 0x54: return &s_cfg.rx_af_hpf_1;
+	case 0x55: return &s_cfg.rx_af_hpf_2;
+	case 0x75: return &s_cfg.rx_af_lpf_3000;
+	default: return 0;
+	}
+}
+
+bool FSKRX_GetReg(uint8_t reg, uint16_t *v)
+{
+	uint16_t *f = field(reg);
+
+	if (!f)
+		return false;
+	*v = *f;
+	return true;
+}
+
+bool FSKRX_SetReg(uint8_t reg, uint16_t v)
+{
+	uint16_t *f = field(reg);
+
+	if (!f)
+		return false;
+	if (reg == 0x59)
+		v &= 0x0FFFu;                    /* bits 15-12 are the driver's: RX on, FIFO clear */
+	*f = v;
+	if (s_on)
+		arm();
+	return true;
+}
+
+void FSKRX_SetRearm(uint16_t ms)
+{
+	s_rearm_ms = ms;
+}
+
+uint16_t FSKRX_Rearm(void)
+{
+	return s_rearm_ms;
+}
+#endif
+
 #if MON_ENABLE
 static const char TRACE_HEX[] = "0123456789ABCDEF";
 
@@ -129,6 +197,15 @@ static char *trace_dec(char *o, unsigned v)
 		*o++ = t[--n];
 	return o;
 }
+
+#if DEBUGGING
+static char *put_s(char *o, const char *s)
+{
+	while (*s)
+		*o++ = *s++;
+	return o;
+}
+#endif
 
 static void trace_words(const uint16_t *w, unsigned n)
 {
@@ -252,6 +329,24 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 		arm();
 		return 0;
 	}
+#if DEBUGGING
+	{
+		/* "#fsk car 1 RSSI" when a signal comes and "#fsk car 0 MS" (how long it was there) when it goes */
+		bool c = RADIO_Carrier();
+
+		if (c != s_car) {
+			char b[24], *o = b;
+			uint32_t now = SYSTEM_Ms();
+
+			s_car = c;
+			o = trace_dec(put_s(o, c ? "car 1 " : "car 0 "), c ? BK4819_GetRSSI() : (unsigned)(now - s_car_t));
+			*o = 0;
+			if (c)
+				s_car_t = now;
+			MON_Event("fsk", b);
+		}
+	}
+#endif
 	f = BK4819_TakeFlags(BK4819_INT_FSK_RX);
 	if (f & BK4819_INT_FSK_SYNC) {
 		s_st.syncs++;
@@ -260,7 +355,20 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 		s_t = SYSTEM_Ms();
 		for (int k = 0; k < 4; k++)
 			AX25_RxInit(&s_rx[k]);
+#if DEBUGGING
+		{
+			/* "#fsk sync MS RSSI": MS since the signal came (0 with none) */
+			char b[24], *o = b;
+
+			o = trace_dec(put_s(o, "sync "), s_car ? (unsigned)(s_t - s_car_t) : 0u);
+			*o++ = ' ';
+			o = trace_dec(o, BK4819_GetRSSI());
+			*o = 0;
+			MON_Event("fsk", b);
+		}
+#else
 		MON_Event("fsk", "sync");
+#endif
 	}
 	if (f & BK4819_INT_FSK_FULL) {
 		uint16_t w[FULL_WORDS];
@@ -287,6 +395,10 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 		MON_Event("fsk", "tail");
 		arm();
 	}
+#if DEBUGGING
+	else if (!s_in_packet && s_rearm_ms && (uint32_t)(SYSTEM_Ms() - s_t) >= s_rearm_ms)
+		arm();                           /* the sync search starts again (a test: does a fresh start catch more?) */
+#endif
 	if (n)
 		*frame = s_out;
 	return n;

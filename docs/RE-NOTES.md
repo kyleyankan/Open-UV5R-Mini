@@ -55,6 +55,17 @@ The "packet done" interrupt often never comes when the carrier ends early, so th
 bytes. The FIFO almost-full threshold is 7 words because reading 4 from a full 8-word FIFO can leave it at the threshold
 and stop further interrupts.
 
+**Tuning it on the air (debug builds).** A 20-packet test from a Dire Wolf station with normal settings (2026-12-16,
+the radio on an NRFB at 144.390, no path) decoded 3 packets. Of the other 17, 8 synced on Dire Wolf's closing flags
+(after the frame, so nothing could be decoded), 2 synced on the opening flags but had errors and 7 never synced. Moving
+the radio 1 kHz either side, or setting squelch 0, did not change that much. So the chip often misses the opening flags. With
+`ENABLE_DEBUGGING=1` the monitor's `!fsk` shows the profile and its counts and changes one field at a time (`!fsk 58
+33C7`; the receiver re-arms at once, and the change lasts until power-off), and `!fsk rearm MS` re-arms it every MS ms
+while no packet is being read. `!bk R V` writes that the receiver does not rewrite when it re-arms also stay:
+`REG_73` (AFC; bit 4 disables it until the modulation changes, `demod` in `radio.c`), `REG_2B` bit 14 (AF DC
+cancellation, until the FSK receiver is stopped) and `REG_7E` bits 2-0 (the IF DC filter). The events add `#fsk car 1 RSSI` and `#fsk car 0 MS` when a signal comes and
+goes, and `#fsk sync MS RSSI`, with MS counted from the signal's start.
+
 ### FSK modem values for sending APRS (experimental, not tried on a radio)
 
 `src/radio/fsktx.c` (`s_cfg`) sends an AX.25 frame through the chip's FFSK transmitter instead of switching the tone
