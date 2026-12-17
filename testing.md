@@ -242,6 +242,8 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
   cable TNC mode, `!fsk wire 1`, receive only): frames decode from ordinary traffic; `!fsk` shows `mode=2` and
   `lost` 0; `@fsk wire` samples over ms is near 24 (hex); the speaker plays packets as it plays voice
 - [ ] The same on a radio without the mod: no frames and nothing else changes; `!fsk wire 0` goes back to the chip
+- [ ] APRS 1.9's RECEIVE WIRE (settings, last row) on a radio with the mod: the list's top line says `(WIRE)`,
+  stations are listed from ordinary traffic, and it is still WIRE after the app is closed and opened again
 - [ ] APRS send through the modem (`SYS_FEATURE_FSKTX`, into a dummy load or on a clear frequency): another station or Dire Wolf decodes the beacon; which order (0-3) it decodes in; the tones on a second receiver (1200/1800 expected)
 - [ ] APRS send through the modem: the deviation is close to the tone generator's; the packet is not cut short (`stat`: OK, not NO_DONE or SHORT); NRF and NRFB
 - [ ] APRS: OK counts up on real packets in mode M1 (the new receive values)

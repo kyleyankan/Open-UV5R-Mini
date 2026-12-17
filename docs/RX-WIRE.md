@@ -14,8 +14,9 @@ times a second.
 
 The AUDIO LINK app (under Bluetooth) sends that sound to a phone; the Remote page's Listen button plays it.
 
-APRS receive can use it too (`FSKRX_MODE_WIRE`, a software Bell 202 demodulator; in debug builds `!fsk wire 1`). It
-is tested on the PC only ([RE-NOTES](RE-NOTES.md), "APRS through the receive-audio wire").
+APRS receive can use it too (`FSKRX_MODE_WIRE`, a software Bell 202 demodulator): set RECEIVE to WIRE in the APRS
+app's settings (APRS 1.9), or in debug builds type `!fsk wire 1`. It is tested on the PC only
+([RE-NOTES](RE-NOTES.md), "APRS through the receive-audio wire").
 
 ## You need
 
