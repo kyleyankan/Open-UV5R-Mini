@@ -221,6 +221,9 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
 - [ ] CW BEACON: one ID, then every 10 minutes
 - [ ] APRS: the call sign, position and beacon set before this build are still there
 - [ ] APRS: hears packets; sends a beacon that another station hears
+  - \[x\] NRFB V0.05, one radio (2026-12-17): two beacons from the APRS app 1.8 of the apps fork (branch `aprs-kiss`;
+    it sends its own Bell 202 tones, not `RADIO_SendAfsk`), on TONE, decoded by a receive-only igate and seen on
+    APRS-IS. Heard straight from the radio: no digipeater repeated them
 - [ ] APRS receive after the FFSK 1200/2400 profile change: repeated beacons without the monitor, and on NRFB (one KD3ABW-1 beacon decoded on NRF V0.27 with the monitor attached, 2026-12-15)
 - [ ] APRS send through the modem (`SYS_FEATURE_FSKTX`, into a dummy load or on a clear frequency): another station or Dire Wolf decodes the beacon; which order (0-3) it decodes in; the tones on a second receiver (1200/1800 expected)
 - [ ] APRS send through the modem: the deviation is close to the tone generator's; the packet is not cut short (`stat`: OK, not NO_DONE or SHORT); NRF and NRFB
