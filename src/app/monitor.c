@@ -11,6 +11,7 @@
 #include "driver/uart.h"
 #include "platform/jl_sdk/bt_le.h"
 #if DEBUGGING
+#include "driver/wire.h"
 #include "radio/fskrx.h"
 #endif
 
@@ -354,14 +355,14 @@ static bool run(const char *s)
 	}
 #if DEBUGGING
 	if (is(s, "fsk")) {                  /* the FSK receive profile (radio/fskrx.h): !fsk, !fsk R V, !fsk rearm MS,
-	                                      * !fsk opt N, !fsk gap US */
+	                                      * !fsk opt N, !fsk gap US, !fsk wire 0|1 */
 		static const uint8_t FSK_REGS[] = { 0x58, 0x59, 0x70, 0x71, 0x72, 0x5C, 0x43, 0x48, 0x2B, 0x54, 0x55, 0x75 };
 		const FskRxStat_t *st = FSKRX_Stat();
-		const uint16_t c6[6] = { st->syncs, st->done, st->words, st->frames, st->bad, FSKRX_Reps() };
+		const uint16_t c7[7] = { st->syncs, st->done, st->words, st->frames, st->bad, FSKRX_Reps(), FSKRX_Lost() };
 		uint16_t f;
 
 		s = after(s);
-		if (is(s, "rearm") || is(s, "opt") || is(s, "gap")) {
+		if (is(s, "rearm") || is(s, "opt") || is(s, "gap") || is(s, "wire")) {
 			char which = *s;
 
 			s = after(s);
@@ -370,7 +371,9 @@ static bool run(const char *s)
 			if (which == 'r')
 				FSKRX_SetRearm((uint16_t)(n > 60000u ? 60000u : n));
 			else if (which == 'o')
-				FSKRX_SetOpt((uint8_t)(n & 7u));
+				FSKRX_SetOpt((uint8_t)(n & 15u));
+			else if (which == 'w')           /* the wire (FSKRX_OPT_WIRE), at once */
+				FSKRX_SetOpt((uint8_t)((FSKRX_Opt() & ~FSKRX_OPT_WIRE) | (n ? FSKRX_OPT_WIRE : 0u)));
 			else
 				FSKRX_SetGap((uint16_t)(n > 2000u ? 2000u : n));
 		} else if (*s && (!hex(&s, &a) || a > 0xFFu || !hex(&s, &v) || !FSKRX_SetReg((uint8_t)a, (uint16_t)v)))
@@ -383,9 +386,10 @@ static bool run(const char *s)
 				*o++ = '=';
 				o = phex(o, f, 4);
 			}
-		for (unsigned i = 0; i < 3u; i++) {  /* rearm on this line; the tests on the next; decimal, as they are set */
-			static const char *const NAME[3] = { " rearm=", "@fsk opt=", " gap=" };
-			const unsigned val[3] = { FSKRX_Rearm(), FSKRX_Opt(), FSKRX_Gap() };
+		for (unsigned i = 0; i < 4u; i++) {  /* rearm on this line; the tests and what runs (1 chip, 2 wire) on the next;
+		                                      * decimal, as they are set */
+			static const char *const NAME[4] = { " rearm=", "@fsk opt=", " gap=", " mode=" };
+			const unsigned val[4] = { FSKRX_Rearm(), FSKRX_Opt(), FSKRX_Gap(), st->mode };
 			char t[6];
 			unsigned k = 0, r = val[i];
 
@@ -400,12 +404,19 @@ static bool run(const char *s)
 			*o = 0;
 		}
 		MON_Line(b);
-		o = put(b, "@fsk syncs done words frames bad reps");   /* the counts since power-on */
-		for (unsigned i = 0; i < 6u; i++) {
+		o = put(b, "@fsk syncs done words frames bad reps lost");   /* the counts since power-on; lost: the wire's */
+		for (unsigned i = 0; i < 7u; i++) {
 			*o++ = ' ';
-			o = phex(o, c6[i], 4);
+			o = phex(o, c7[i], 4);
 		}
 		MON_Line(b);
+		if (st->mode == FSKRX_MODE_WIRE) {   /* the wire's samples (24 a ms if its interrupt keeps up), in hex */
+			o = phex(put(b, "@fsk wire ms "), FSKRX_WireMs(), 8);
+			o = phex(put(o, " samples "), WIRE_Count(), 8);
+			o = phex(put(o, " filled "), WIRE_Filled(), 8);
+			*o = 0;
+			MON_Line(b);
+		}
 		return true;
 	}
 #endif

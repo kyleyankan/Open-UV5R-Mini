@@ -2,8 +2,10 @@
  *   - the FCS check value, frames built and printed back, settings packed and unpacked;
  *   - heard packets described: plain, compressed and Mic-E positions (the APRS 1.01 examples), messages;
  *   - distance and bearing;
- *   - our beacon sent as Bell 202 audio (phase-continuous tones from the AX.25 bit stream), with noise and with the
- *     2200 Hz tone weaker (a receiver's de-emphasis), through the software demodulator, decoded back. */
+ *   - our beacon sent as Bell 202 audio (phase-continuous tones from the AX.25 bit stream) as the receive-audio wire
+ *     gives it (24 000 samples a second, the ADC's 10-bit steps around its rest, summed in pairs as radio/fskrx.c
+ *     does), with noise, one tone louder than the other, a bit rate off, through the software demodulator's slicers,
+ *     decoded back; and noise or a muted receiver alone, which must give no frame. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,49 +14,118 @@
 #include "radio/aprs.h"
 #include "radio/ax25.h"
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 static int fails;
 
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
+/* the same numbers on every PC */
+static uint64_t s_rand = 1;
+
+static double urand(void)
+{
+	s_rand = s_rand * 6364136223846793005ull + 1442695040888963407ull;
+	return ((double)(s_rand >> 11) + 0.5) / 9007199254740992.0;
+}
+
 static double gauss(void)
 {
-	double u = (rand() + 1.0) / (RAND_MAX + 2.0), v = (rand() + 1.0) / (RAND_MAX + 2.0);
+	double u = urand(), v = urand();
 	return sqrt(-2 * log(u)) * cos(2 * M_PI * v);
 }
 
-/* the frame as audio at fs, through the demodulator; returns how many times it was decoded back unchanged */
-static int afsk_round(const uint8_t *frame, unsigned len, unsigned fs, double snr_db, double twist_db, int copies)
+/* the demodulator and one AX.25 receiver for each slicer, fed as radio/fskrx.c feeds them from the wire */
+static Afsk_t   s_d;
+static Ax25Rx_t s_rx[AFSK_SLICERS];
+static int32_t  s_pair;
+static unsigned s_half, s_frames;
+static const uint8_t *s_want;
+static unsigned s_want_len;
+static bool     s_got;                   /* this copy decoded (by any slicer) */
+static unsigned s_changes;               /* line level changes, any slicer */
+
+static void demod_reset(void)
 {
-	static Afsk_t d;
+	AFSK_Init(&s_d);
+	for (unsigned k = 0; k < AFSK_SLICERS; k++)
+		AX25_RxInit(&s_rx[k]);
+	s_pair = 0;
+	s_half = 0;
+}
+
+/* one sample of the radio chip's audio (wire units: one ADC step is 16) at 24 kHz */
+static void wire24(double x)
+{
+	int r = (int)lround(470 + x / 16);   /* the wire rests at about 470 of 1023 */
+	uint8_t was = s_d.level;
+	unsigned m;
+
+	if (r < 0)
+		r = 0;
+	if (r > 1023)
+		r = 1023;
+	s_pair += (r - 512) * 16;
+	if (++s_half < 2u)
+		return;
+	m = AFSK_Sample(&s_d, (int16_t)s_pair);
+	s_pair = 0;
+	s_half = 0;
+	if (s_d.level != was)
+		s_changes++;
+	for (unsigned k = 0; k < AFSK_SLICERS; k++)
+		if (m >> k & 1u) {
+			unsigned n = AX25_RxBit(&s_rx[k], (s_d.level >> k & 1u) != 0);
+			if (n) {
+				s_frames++;
+				if (s_want && n == s_want_len - 2u && !memcmp(s_rx[k].buf, s_want, n))
+					s_got = true;
+			}
+		}
+}
+
+static void noise24(unsigned n, double sigma)
+{
+	while (n--)
+		wire24(gauss() * sigma);
+}
+
+/* the frame as audio, copies times, through the demodulator; returns how many copies were decoded back unchanged.
+ * amp: the 1200 Hz tone's peak in wire units; twist: the 2200 Hz tone's level against it in dB; rate: the bit rate's
+ * error (0.01 = 1 % fast); snr: tone power against noise power in the 12 kHz the wire takes, in dB. */
+static int afsk_round(const uint8_t *frame, unsigned len, double amp, double twist_db, double rate, double snr_db,
+                      int copies)
+{
 	Ax25Tx_t t;
-	double ph = 0, amp = 8000, a_space = amp * pow(10, -twist_db / 20), t_bit = 0, spb = fs / 1200.0;
+	double ph = urand() * 2 * M_PI, a_space = amp * pow(10, twist_db / 20), spb = 24000.0 / (1200.0 * (1 + rate));
 	double sigma = amp / sqrt(2) / pow(10, snr_db / 20);
 	int good = 0;
 
-	AFSK_Init(&d, fs);
-	for (int i = 0; i < (int)fs / 5; i++)        /* noise first */
-		AFSK_Sample(&d, (int16_t)(gauss() * sigma));
+	demod_reset();
+	s_want = frame;
+	s_want_len = len;
+	noise24(4800, sigma);
 	for (int c = 0; c < copies; c++) {
+		double t_bit = urand();
 		int lv;
-		AX25_TxStart(&t, frame, len, 20 + c * 3, 4);
+
+		s_got = false;
+		AX25_TxStart(&t, frame, len, 12 + c * 3, 3);
 		while ((lv = AX25_TxNext(&t)) >= 0) {
 			double f = lv ? 1200.0 : 2200.0, a = lv ? amp : a_space;
 			t_bit += spb;
 			while (t_bit >= 1.0) {
-				double x = a * sin(ph) + gauss() * sigma;
-				unsigned n;
-				ph += 2 * M_PI * f / fs;
+				wire24(a * sin(ph) + gauss() * sigma);
+				ph += 2 * M_PI * f / 24000.0;
 				t_bit -= 1.0;
-				if (x > 32767) x = 32767;
-				if (x < -32768) x = -32768;
-				n = AFSK_Sample(&d, (int16_t)x);
-				if (n && n == len - 2u && !memcmp(d.ax.buf, frame, n))
-					good++;
 			}
 		}
-		for (int i = 0; i < (int)fs / 10; i++)
-			AFSK_Sample(&d, (int16_t)(gauss() * sigma));
+		noise24(2400, sigma);
+		good += s_got;
 	}
+	s_want = 0;
 	return good;
 }
 
@@ -168,27 +239,44 @@ int main(void)
 		CHECK(b >= 223 && b <= 227, "south-west bearing %u", b);
 	}
 
-	/* over the air: AFSK through the demodulator */
+	/* over the air: AFSK from the wire through the demodulator */
 	c.lat = 41 * 6000 + 4280;
 	c.lon = -(72 * 6000 + 4360);
 	n = APRS_BuildBeacon(&c, f, sizeof f);
 	{
-		static const unsigned rates[] = { 9600, 13200, 22050, 44100 };
-		for (unsigned r = 0; r < 4; r++) {
-			int g = afsk_round(f, n, rates[r], 20, 0, 5);
-			printf("afsk %5u Hz, 20 dB: %d/5\n", rates[r], g);
-			CHECK(g == 5, "afsk %u clean", rates[r]);
+		static const struct { double amp, twist, rate, snr; int copies, min; const char *what; } T[] = {
+			{ 2000,  0,     0,     20, 5,  5,  "clean" },
+			{ 2000,  9,     0,     15, 5,  5,  "2200 Hz 9 dB louder" },   /* pre-emphasis heard flat */
+			{ 2000, -9,     0,     15, 5,  5,  "2200 Hz 9 dB weaker" },   /* flat audio de-emphasised */
+			{ 2000, -12,    0,     20, 5,  5,  "2200 Hz 12 dB weaker" },
+			{ 2000,  0,     0.01,  10, 5,  5,  "bit rate 1 % fast" },
+			{ 2000,  0,    -0.01,  10, 5,  5,  "bit rate 1 % slow" },
+			{ 2000,  0,     0.02,  15, 5,  3,  "bit rate 2 % fast" },     /* a frame lost now and then */
+			{ 2000,  0,    -0.02,  15, 5,  3,  "bit rate 2 % slow" },
+			{ 2000,  0,     0,     10, 10, 9,  "10 dB" },
+			{ 2000, -6,     0,     8,  10, 8,  "8 dB, 2200 Hz 6 dB weaker" },
+			{ 200,   0,     0,     20, 5,  5,  "a small signal: 12 ADC steps" },
+			{ 12000, 0,     0,     20, 5,  5,  "clipped at the ADC's ends" },
+		};
+		for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
+			int g = afsk_round(f, n, T[i].amp, T[i].twist, T[i].rate, T[i].snr, T[i].copies);
+			printf("afsk %s: %d/%d\n", T[i].what, g, T[i].copies);
+			CHECK(g >= T[i].min, "afsk %s: %d of %d", T[i].what, g, T[i].copies);
 		}
-		{
-			int g = afsk_round(f, n, 13200, 20, 6, 5);
-			printf("afsk 13200 Hz, 20 dB, 2200 Hz 6 dB down: %d/5\n", g);
-			CHECK(g >= 4, "afsk twist");
-		}
-		{
-			int g = afsk_round(f, n, 13200, 10, 0, 10);
-			printf("afsk 13200 Hz, 10 dB: %d/10\n", g);
-			CHECK(g >= 7, "afsk 10 dB");
-		}
+	}
+	{
+		/* a minute of the open squelch's noise, then of a muted receiver (the ADC's own noise, about 1.5 steps):
+		 * no frame; muted, the silence gate keeps the levels still */
+		demod_reset();
+		s_frames = 0;
+		noise24(24000u * 60u, 3200);
+		printf("afsk noise, 60 s: %u frames\n", s_frames);
+		CHECK(s_frames == 0, "afsk frames from noise: %u", s_frames);
+		demod_reset();
+		s_changes = 0;
+		noise24(24000u * 60u, 24);
+		printf("afsk muted, 60 s: %u frames, %u level changes\n", s_frames, s_changes);
+		CHECK(s_frames == 0 && s_changes < 60u, "afsk muted: %u frames, %u changes", s_frames, s_changes);
 	}
 
 	printf(fails ? "FAIL (%d)\n" : "PASS\n", fails);

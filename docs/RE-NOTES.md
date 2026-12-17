@@ -118,6 +118,54 @@ repeats (101 of 1627): a weaker signal is worse, not better. No profile value, r
 tried fixes the chip's modem for APRS; the way left is the receive-audio wire ([RX-WIRE](RX-WIRE.md)) and a software
 Bell 202 demodulator.
 
+### APRS through the receive-audio wire (software demodulator, PC-tested only)
+
+`FSKRX_Start(FSKRX_MODE_WIRE)` (2026-12-17) receives APRS from the receive-audio wire ([RX-WIRE](RX-WIRE.md)) instead
+of the chip's modem. In debug builds, `!fsk wire 1` does it for every start, so the APRS app as it is (1.8) uses it;
+`!fsk wire 0` goes back to the chip. If someone else has the wire, the chip's modem runs; `FskRxStat_t.mode` says
+which (1 the chip, 2 the wire), and older systems take 2 as the chip.
+
+- **Where it runs.** `src/radio/fskrx.c` takes the wire (`WIRE_Start`); its tap, in the wire's interrupt, sums each
+  pair of samples (12 kHz) and gives them to `src/radio/afsk.c`. Each slicer's bits go into its own ring of 448 bits
+  (370 ms); `FSKRX_Poll` gives them to that slicer's AX.25 receiver in the main loop, so the FCS check is never in the
+  interrupt. A frame that more than one slicer decodes (the same length and FCS within 1 s) is handed out once.
+- **The demodulator.** Two quadrature correlators over one bit (10 samples), at 1200 and 2200 Hz, from a 256-entry
+  sine table in flash; the window keeps only the input samples, and the product that leaves it is made again from the
+  same sample and phase. Three slicers compare the two magnitudes with the space tone at 0.7, 1.4 and 2.8 times, so
+  one of them reads the levels right when the receive path makes one tone up to 9-12 dB louder. Each has its own bit
+  clock (a PLL; each level change pulls it a quarter of the way to where that change belongs). With less than about
+  4 ADC steps of audio (a muted receiver) no level change is taken, so silence gives no bits that could make a frame.
+- **RAM.** None added: the wire's state (264 bytes) takes the place of the fourth of the chip's four AX.25
+  receivers, which only the chip's modem uses (a static assert in fskrx.c holds the union to its old size).
+- **Audio.** Decoding follows the radio's own audio: what the squelch lets through (squelch 0: everything). When the
+  wire takes over from the chip's modem, which mutes the audio, `RADIO_MuteRx(10)` brings it back if the squelch is
+  open.
+- **Monitor (debug builds).** `!fsk` shows `mode=2`, `lost` (bits dropped with a ring full) and `@fsk wire ms M
+  samples S filled F` in hex: S/M near 24 means the interrupt keeps up with the decoder in it. `#fsk frame K N` names
+  the slicer K; `#fsk lost N` when bits are dropped.
+
+On the PC (`tests/aprs_host.py`, our beacon as wire samples: 10-bit steps around the wire's rest of 470, summed in
+pairs; SNR is tone power against noise in the 12 kHz the wire takes):
+
+| Case | Decoded |
+|---|---|
+| clean, 20 dB | 5 of 5 |
+| 2200 Hz 9 dB louder / 9 dB weaker, 15 dB | 5 of 5 / 5 of 5 |
+| 2200 Hz 12 dB weaker, 20 dB | 5 of 5 |
+| bit rate 1% fast or slow, 10 dB | 5 of 5 each |
+| bit rate 2% fast or slow, 15 dB | 5 of 5 each here; 0 to 3 of 40 lost in longer runs |
+| 10 dB / 8 dB with 2200 Hz 6 dB weaker | 10 of 10 / 10 of 10 |
+| a signal of 12 ADC steps; one clipped at the ADC's ends | 5 of 5 / 5 of 5 |
+| noise alone, 60 s; a muted receiver, 60 s | no frame; no frame |
+
+A scratch run of 30 minutes of noise gave no frame and 12 bad FCS. `tests/fskrx_host.py` plays frames as wire
+samples through the tap, 32 at a time, with `FSKRX_Poll` every 20 ms: each frame handed out once, the same frame 2 s
+later handed out again, a 600 ms stall in a frame loses that frame and counts lost bits, then the next one decodes;
+the wire taken (the chip runs instead), chip to wire and back, `!fsk wire`.
+
+Not yet tried on a radio: whether the wire's interrupt keeps 24 000 samples a second with the decoder in it (its code
+and table run from flash), the audio level the wire gets on a real signal, and decoding real packets.
+
 ### FSK modem values for sending APRS (experimental, not tried on a radio)
 
 `src/radio/fsktx.c` (`s_cfg`) sends an AX.25 frame through the chip's FFSK transmitter instead of switching the tone

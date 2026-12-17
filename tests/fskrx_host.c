@@ -1,12 +1,21 @@
-/* Test of src/radio/fskrx.c with the real src/radio/ax25.c on the PC: a Bell 202 packet as the BK4819's FIFO
- * words (13.3 ms each at 1200 bits/s), read 7 at a time on the FIFO-almost-full flag, with the tail either drained
- * on RX-done or after the carrier timeout. Covers all four byte/bit orders the receivers try. */
+/* Test of src/radio/fskrx.c with the real src/radio/ax25.c and src/radio/afsk.c on the PC: a Bell 202 packet as the
+ * BK4819's FIFO words (13.3 ms each at 1200 bits/s), read 7 at a time on the FIFO-almost-full flag, with the tail
+ * either drained on RX-done or after the carrier timeout. Covers all four byte/bit orders the receivers try. Then the
+ * wire (FSKRX_MODE_WIRE): packets as the receive-audio wire's samples, given to the tap 32 at a time as its interrupt
+ * does, with the main loop polling every 20 ms or stalling. */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "driver/bk4819.h"
 #include "driver/system.h"
+#include "driver/wire.h"
 #include "radio/ax25.h"
 #include "radio/fskrx.h"
+#include "radio/radio.h"
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
@@ -14,6 +23,11 @@ static int fails;
 static uint32_t now;
 static uint16_t flags, fifo[2048];
 static unsigned nfifo, rdfifo, arms;
+static bool chip_on;                     /* BK4819_FskRxActive: the chip's modem has the audio */
+static unsigned chip_offs, mutes, mute_ms;
+static WireTap_t wtap;                   /* the wire's holder */
+static bool wire_taken;                  /* someone else has the wire */
+static unsigned wire_starts, wire_stops;
 #if DEBUGGING
 static bool carrier;
 static uint16_t last_ctrl, last_pre;
@@ -32,8 +46,33 @@ void BK4819_FskRxOn(const BK4819_FskRxCfg_t *cfg, uint16_t hi, uint16_t lo, uint
 	last_pre = cfg->rx_preamble;
 #endif
 	arms++;
+	chip_on = true;
 }
-void BK4819_FskRxOff(void) {}
+void BK4819_FskRxOff(void)
+{
+	chip_offs++;
+	chip_on = false;
+}
+bool BK4819_FskRxActive(void) { return chip_on; }
+void RADIO_MuteRx(uint16_t ms)
+{
+	mutes++;
+	mute_ms = ms;
+}
+bool WIRE_Start(WireTap_t tap)
+{
+	if (wire_taken || wtap)
+		return false;
+	wtap = tap;
+	wire_starts++;
+	return true;
+}
+void WIRE_Stop(void)
+{
+	if (wtap)
+		wire_stops++;
+	wtap = 0;
+}
 bool BK4819_FskRxArmed(void) { return true; }
 uint16_t BK4819_TakeFlags(uint16_t mask)
 {
@@ -46,7 +85,6 @@ uint16_t BK4819_FskRead(void) { return rdfifo < nfifo ? fifo[rdfifo++] : 0xFFFFu
 #if DEBUGGING
 /* the debug build's extras (FSKRX_SetReg, the re-arm timer, the carrier and sync events) */
 #include "app/monitor.h"
-#include "radio/radio.h"
 bool RADIO_Carrier(void) { return carrier; }
 uint16_t BK4819_GetRSSI(void) { return 123; }
 void BK4819_WriteRegister(uint8_t reg, uint16_t v)
@@ -81,6 +119,75 @@ static uint16_t pack16(const uint8_t *b, unsigned k)
 		half[(k & 2) ? s : 1u - s] = v;   /* low byte first if k bit 1 */
 	}
 	return (uint16_t)(half[1] << 8 | half[0]);
+}
+
+/* The wire: the radio chip's audio at 24 kHz as driver/wire.c hands it out ((reading - 512) * 16), to the tap a block
+ * at a time, FSKRX_Poll every 20 ms unless the main loop stalls; the frames it returns are kept. */
+static uint32_t w_samples;               /* since the test began: the clock */
+static int16_t  w_blk[WIRE_BLOCK];
+static unsigned w_n, w_poll_every = 480; /* samples between polls: 20 ms */
+static uint8_t  w_got[8][256];
+static unsigned w_got_len[8], w_ngot;
+static uint64_t w_rand = 5;
+
+static double w_gauss(void)
+{
+	double u, v;
+
+	w_rand = w_rand * 6364136223846793005ull + 1442695040888963407ull;
+	u = ((double)(w_rand >> 11) + 0.5) / 9007199254740992.0;
+	w_rand = w_rand * 6364136223846793005ull + 1442695040888963407ull;
+	v = ((double)(w_rand >> 11) + 0.5) / 9007199254740992.0;
+	return sqrt(-2 * log(u)) * cos(2 * M_PI * v);
+}
+
+static void w_sample(double x)
+{
+	int r = (int)lround(470 + x / 16 + w_gauss() * 40);   /* the rest, the audio, and the receiver's noise */
+
+	if (r < 0)
+		r = 0;
+	if (r > 1023)
+		r = 1023;
+	w_blk[w_n++] = (int16_t)((r - 512) * 16);
+	w_samples++;
+	now = w_samples / 24u;
+	if (w_n == WIRE_BLOCK) {
+		w_n = 0;
+		if (wtap)
+			wtap(w_blk, WIRE_BLOCK);
+	}
+	if (w_poll_every && w_samples % w_poll_every == 0) {
+		const uint8_t *got = 0;
+		unsigned n = FSKRX_Poll(&got);
+
+		if (n && w_ngot < 8u) {
+			memcpy(w_got[w_ngot], got, n);
+			w_got_len[w_ngot++] = n;
+		}
+	}
+}
+
+static void w_quiet(unsigned ms)
+{
+	for (unsigned i = 0; i < ms * 24u; i++)
+		w_sample(0);
+}
+
+/* a frame as Bell 202, 16 flags before, 2 after, the tones 3000 wire units (about 190 ADC steps) at the peak */
+static void w_frame(const uint8_t *frame, unsigned len)
+{
+	static double ph;
+	Ax25Tx_t t;
+	double t_bit = 0;
+	int lv;
+
+	AX25_TxStart(&t, frame, len, 16, 2);
+	while ((lv = AX25_TxNext(&t)) >= 0)
+		for (t_bit += 20.0; t_bit >= 1.0; t_bit -= 1.0) {
+			w_sample(3000 * sin(ph));
+			ph += 2 * M_PI * (lv ? 1200.0 : 2200.0) / 24000.0;
+		}
 }
 
 static unsigned tones(uint8_t *out, const uint8_t *frame, unsigned len, unsigned pre, unsigned post)
@@ -319,7 +426,125 @@ int main(void)
 		cases++;
 	}
 #endif
+
+	{
+		/* the wire: two frames and the first again 2 s later, each handed out once (three slicers decode them) */
+		static const char info2[] = ">another station's status";
+		uint8_t frame2[256];
+		unsigned len2 = AX25_BuildUi(frame2, sizeof frame2, "APDW17", "K3YLE", "",
+		                             (const uint8_t *)info2, sizeof info2 - 1u);
+		unsigned arms0, frames0, words0;
+
+		flags = 0; nfifo = rdfifo = 0; arms = 0; chip_on = false; chip_offs = mutes = 0;
+		wire_starts = wire_stops = 0;
+		arms0 = arms;
+		frames0 = FSKRX_Stat()->frames;
+		words0 = FSKRX_Stat()->words;
+		FSKRX_Start(FSKRX_MODE_WIRE);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_WIRE && wtap && wire_starts == 1u, "the wire did not start (mode %u)",
+		      FSKRX_Stat()->mode);
+		CHECK(arms == arms0 && !chip_on && mutes == 0u, "the chip's modem was armed with the wire (arms %u)", arms);
+		w_ngot = 0;
+		w_quiet(300);
+		w_frame(frame, len);
+		w_quiet(200);
+		w_frame(frame2, len2);
+		w_quiet(2000);
+		w_frame(frame, len);
+		w_quiet(300);
+		CHECK(w_ngot == 3u, "the wire handed out %u frames, wanted 3", w_ngot);
+		CHECK(w_got_len[0] == len - 2u && !memcmp(w_got[0], frame, len - 2u), "wire frame 1 wrong (%u bytes)",
+		      w_got_len[0]);
+		CHECK(w_got_len[1] == len2 - 2u && !memcmp(w_got[1], frame2, len2 - 2u), "wire frame 2 wrong (%u bytes)",
+		      w_got_len[1]);
+		CHECK(w_got_len[2] == len - 2u && !memcmp(w_got[2], frame, len - 2u), "wire frame 3 wrong (%u bytes)",
+		      w_got_len[2]);
+		CHECK(FSKRX_Stat()->frames == frames0 + 3u && FSKRX_Stat()->order < 3u, "wire counts: frames %u order %u",
+		      FSKRX_Stat()->frames - frames0, FSKRX_Stat()->order);
+		CHECK(FSKRX_Stat()->words > words0, "the wire's bits were not counted");
+#if DEBUGGING
+		CHECK(!strncmp(last_event, "fsk frame ", 10), "wire frame event: %s", last_event);
+		CHECK(FSKRX_Lost() == 0u, "bits lost with the loop polling every 20 ms: %u", FSKRX_Lost());
+#endif
+
+		/* the profile and the sync word change nothing on the wire */
+		FSKRX_SetSync(0x1234, 0x5678);
+		FSKRX_SetSync(0, 0);
+		CHECK(arms == arms0 && !chip_on, "FSKRX_SetSync armed the chip's modem on the wire");
+#if DEBUGGING
+		CHECK(FSKRX_SetReg(0x58, 0x33C3u) && arms == arms0 && !chip_on, "FSKRX_SetReg armed the chip on the wire");
+#endif
+
+		/* the main loop stalls 600 ms in a frame: that frame is lost, bits are counted lost, the next one decodes */
+		w_ngot = 0;
+		w_quiet(100);
+		w_poll_every = 0;
+		w_frame(frame2, len2);
+		w_quiet(200);
+		w_poll_every = 480;
+		w_quiet(300);
+		w_frame(frame, len);
+		w_quiet(300);
+		CHECK(w_ngot >= 1u && w_got_len[w_ngot - 1u] == len - 2u && !memcmp(w_got[w_ngot - 1u], frame, len - 2u),
+		      "after a stall: %u frames", w_ngot);
+#if DEBUGGING
+		CHECK(FSKRX_Lost() > 0u, "a 600 ms stall lost no bits");
+		CHECK(!strncmp(last_event, "fsk frame ", 10), "event after the stall: %s", last_event);
+#endif
+
+		/* stopped: the wire is given back, the chip untouched */
+		FSKRX_Stop();
+		CHECK(!wtap && wire_stops == 1u && chip_offs == 0u, "stop: wire %p, stops %u, chip offs %u", (void *)wtap,
+		      wire_stops, chip_offs);
+
+		/* someone else has the wire: the chip's modem instead */
+		wire_taken = true;
+		arms0 = arms;
+		FSKRX_Start(FSKRX_MODE_WIRE);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_APRS && arms == arms0 + 1u && chip_on && !wtap,
+		      "the wire taken: mode %u, arms %u", FSKRX_Stat()->mode, arms - arms0);
+		wire_taken = false;
+
+		/* from the chip's modem to the wire: the chip off, the audio back through the radio's mute */
+		FSKRX_Start(FSKRX_MODE_WIRE);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_WIRE && wtap && !chip_on && chip_offs == 1u && mutes == 1u &&
+		      mute_ms == 10u, "chip to wire: mode %u, chip offs %u, mutes %u (%u ms)", FSKRX_Stat()->mode, chip_offs,
+		      mutes, mute_ms);
+		/* started again on the wire: the wire is taken back, not refused for being its own */
+		FSKRX_Start(FSKRX_MODE_WIRE);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_WIRE && wtap && wire_starts == 3u, "wire restarted: mode %u, starts %u",
+		      FSKRX_Stat()->mode, wire_starts);
+		/* and back to the chip's modem */
+		FSKRX_Start(FSKRX_MODE_APRS);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_APRS && !wtap && chip_on, "wire to chip: mode %u",
+		      FSKRX_Stat()->mode);
+		FSKRX_Stop();
+		cases++;
+
+#if DEBUGGING
+		/* !fsk wire 1: the wire at once (the audio the chip muted brought back), and for every start whatever is
+		 * asked; !fsk wire 0: the chip again */
+		FSKRX_Start(FSKRX_MODE_APRS);
+		mutes = 0;
+		FSKRX_SetOpt(FSKRX_OPT_WIRE);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_WIRE && wtap && !chip_on && mutes == 1u, "opt WIRE: mode %u, mutes %u",
+		      FSKRX_Stat()->mode, mutes);
+		FSKRX_Start(FSKRX_MODE_APRS);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_WIRE && wtap, "opt WIRE: an app's start took the chip");
+		w_ngot = 0;
+		w_frame(frame2, len2);
+		w_quiet(300);
+		CHECK(w_ngot == 1u && w_got_len[0] == len2 - 2u, "opt WIRE: %u frames", w_ngot);
+		FSKRX_SetOpt(0);
+		CHECK(FSKRX_Stat()->mode == FSKRX_MODE_APRS && !wtap && chip_on, "opt 0: mode %u", FSKRX_Stat()->mode);
+		FSKRX_Stop();
+		FSKRX_SetOpt(FSKRX_OPT_WIRE);    /* stopped: nothing starts */
+		CHECK(!wtap && !chip_on, "opt WIRE started a stopped receiver");
+		FSKRX_SetOpt(0);
+		cases++;
+#endif
+	}
 	(void)cases;
-	printf("PASS: %u mocked FIFO captures\n", cases);
+	printf(fails ? "FAIL (%d)\n" : "PASS: %u mocked FIFO captures and wire runs\n", fails ? fails : (int)cases);
 	return fails ? 1 : 0;
 }

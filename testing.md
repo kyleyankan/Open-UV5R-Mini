@@ -238,6 +238,10 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
   - NRFB V0.05, one radio, debug build 56fc2fb (2026-12-17, 20 minutes each, receive only): 3.6% of words repeated at
     `gap 0`, 2.0% at `gap 200`, 2.7% at `gap 1000`; G 94-98 ms; no more frames. A pause is no fix (RE-NOTES, the gap
     test under "Tuning it on the air")
+- [ ] APRS receive over the wire (a radio with the [RX-WIRE](docs/RX-WIRE.md) mod, a debug build, the APRS app's
+  cable TNC mode, `!fsk wire 1`, receive only): frames decode from ordinary traffic; `!fsk` shows `mode=2` and
+  `lost` 0; `@fsk wire` samples over ms is near 24 (hex); the speaker plays packets as it plays voice
+- [ ] The same on a radio without the mod: no frames and nothing else changes; `!fsk wire 0` goes back to the chip
 - [ ] APRS send through the modem (`SYS_FEATURE_FSKTX`, into a dummy load or on a clear frequency): another station or Dire Wolf decodes the beacon; which order (0-3) it decodes in; the tones on a second receiver (1200/1800 expected)
 - [ ] APRS send through the modem: the deviation is close to the tone generator's; the packet is not cut short (`stat`: OK, not NO_DONE or SHORT); NRF and NRFB
 - [ ] APRS: OK counts up on real packets in mode M1 (the new receive values)

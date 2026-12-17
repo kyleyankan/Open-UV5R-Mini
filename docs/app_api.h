@@ -453,7 +453,7 @@ unsigned AX25_BuildUi(uint8_t *out, unsigned max, const char *dst, const char *s
 unsigned AX25_ToText(const uint8_t *frame, unsigned len, char *out, unsigned max);   /* frozen */
 
 /* ==== radio/fskrx.h ==== */
-void FSKRX_Start(uint8_t mode);          /* retained for app ABI; every value selects FSKRX_MODE_APRS */   /* frozen */
+void FSKRX_Start(uint8_t mode);          /* FSKRX_MODE_WIRE: the wire if it is free; any other value: the chip's modem */   /* frozen */
 void FSKRX_Stop(void);   /* frozen */
 /* Every main-loop tick. Returns the length of an AX.25 frame just received (FCS left off) and sets *frame. */
 unsigned FSKRX_Poll(const uint8_t **frame);   /* frozen */

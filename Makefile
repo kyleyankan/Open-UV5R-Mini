@@ -244,6 +244,7 @@ flashimg: ufw
 check:
 	$(PYTHON) tests/scanskip_host.py
 	$(PYTHON) tests/fskrx_host.py
+	$(PYTHON) tests/aprs_host.py
 	$(PYTHON) tests/fsktx_host.py
 	$(PYTHON) tools/mkassets.py --check
 	$(PYTHON) tools/mkapi.py --check

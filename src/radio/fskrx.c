@@ -1,12 +1,13 @@
-/* Open-UV5R-Mini: APRS receive through the BK4819's FSK modem (experimental). See radio/fskrx.h. */
+/* Open-UV5R-Mini: APRS receive through the BK4819's FSK modem (experimental), or through the receive-audio wire and
+ * the software demodulator (FSKRX_MODE_WIRE). See radio/fskrx.h. */
 #include "radio/fskrx.h"
 #include "driver/bk4819.h"
 #include "driver/system.h"
+#include "driver/wire.h"
+#include "radio/afsk.h"
 #include "radio/ax25.h"
-#include "app/monitor.h"
-#if DEBUGGING
 #include "radio/radio.h"
-#endif
+#include "app/monitor.h"
 
 /* The FIFO is 8 words deep. Reading exactly the almost-full threshold can leave it at the threshold when a
  * backlog has built up (e.g. 8 words queued, threshold 4, read 4), and then no further almost-full interrupt is
@@ -41,7 +42,40 @@ static CFG_CONST BK4819_FskRxCfg_t s_cfg = {
 	.rx_af_lpf_3000 = 0xF50Bu,   /* 3000 Hz AF Rx response coefficient */
 };
 
-static Ax25Rx_t    s_rx[4];              /* byte order x bit order */
+/* The wire (FSKRX_MODE_WIRE): the demodulator runs in the wire's interrupt, a block of WIRE_BLOCK samples at a time
+ * summed in pairs (12 kHz), and leaves each slicer's bits in its own ring; FSKRX_Poll gives them to that slicer's
+ * AX.25 receiver. A ring holds WQ_BITS bits, so the main loop may stall for that long (370 ms) without a bit lost. */
+#define WQ_BYTES 56u
+#define WQ_BITS  (WQ_BYTES * 8u)
+#define WIRE_DUP_MS 1000u                /* the same frame again this soon: another slicer's copy, not handed out */
+
+typedef struct {
+	Afsk_t            d;
+	uint8_t           q[AFSK_SLICERS][WQ_BYTES];
+	volatile uint16_t head[AFSK_SLICERS];   /* the interrupt's: where the next bit goes */
+	volatile uint16_t tail[AFSK_SLICERS];   /* the poll's: the next bit to take */
+	volatile uint16_t lost;              /* bits dropped with a ring full */
+	uint16_t          lost_seen;         /* lost when the poll last said so */
+	uint16_t          fcs, len;          /* the last frame handed out */
+	uint32_t          ms;                /* and when */
+	uint32_t          start;             /* SYSTEM_Ms when the wire started */
+	uint8_t           bits;              /* slicer 0's bits towards the next of s_st.words */
+} Wire_t;
+
+/* The RAM region is full (AGENTS.md), so the wire takes the place of the fourth FIFO receiver: only the chip's modem
+ * uses four, and only one of the two runs at a time. */
+static union {
+	Ax25Rx_t rx[4];                      /* the chip's modem: one receiver for each byte and bit order */
+	struct {
+		Ax25Rx_t rx[AFSK_SLICERS];       /* the wire: one receiver for each slicer */
+		Wire_t   w;
+	} wire;
+} s_u;
+#define s_rx (s_u.rx)
+_Static_assert(sizeof s_u == 4u * sizeof(Ax25Rx_t), "the wire's state must fit in the fourth FIFO receiver");
+_Static_assert(WIRE_BLOCK % 2u == 0u, "the wire's blocks are summed in pairs");
+_Static_assert(WQ_BITS <= 0xFFFFu, "ring positions are 16 bits");
+
 static uint8_t     s_out[AX25_MAX_FRAME];
 static FskRxStat_t s_st;
 static bool        s_on, s_in_packet;
@@ -76,19 +110,85 @@ static void arm(void)
 		AX25_RxInit(&s_rx[k]);
 }
 
+/* one bit of slicer k into its ring, in the wire's interrupt; dropped (and counted) if the ring is full */
+static void wire_put(Wire_t *w, unsigned k, unsigned bit)
+{
+	uint16_t h = w->head[k], next = (uint16_t)(h + 1u == WQ_BITS ? 0u : h + 1u);
+	uint8_t m = (uint8_t)(1u << (h & 7u));
+
+	if (next == w->tail[k]) {
+		w->lost++;
+		return;
+	}
+	if (bit)
+		w->q[k][h >> 3] |= m;
+	else
+		w->q[k][h >> 3] &= (uint8_t)~m;
+	w->head[k] = next;
+}
+
+/* the wire's tap (driver/wire.h): in its interrupt, every WIRE_BLOCK samples at 24 kHz */
+static void wire_tap(const int16_t *x, uint32_t n)
+{
+	Wire_t *w = &s_u.wire.w;
+
+	for (uint32_t i = 0; i + 1u < n; i += 2u) {
+		unsigned m = AFSK_Sample(&w->d, (int16_t)(x[i] + x[i + 1u]));   /* each is +-8192: the sum fits */
+
+		for (unsigned k = 0; m; k++, m >>= 1)
+			if (m & 1u)
+				wire_put(w, k, w->d.level >> k & 1u);
+	}
+}
+
+static bool wire_start(void)
+{
+	Wire_t *w = &s_u.wire.w;
+
+	if (BK4819_FskRxActive()) {          /* the chip's modem has the audio muted: back in 10 ms if the squelch is open */
+		BK4819_FskRxOff();
+		RADIO_MuteRx(10);
+	}
+	AFSK_Init(&w->d);
+	for (unsigned k = 0; k < AFSK_SLICERS; k++) {
+		w->head[k] = w->tail[k] = 0;
+		AX25_RxInit(&s_u.wire.rx[k]);
+	}
+	w->lost = w->lost_seen = 0;
+	w->fcs = w->len = 0;
+	w->ms = 0;
+	w->start = SYSTEM_Ms();
+	w->bits = 0;
+	return WIRE_Start(wire_tap);         /* false: someone else has the wire */
+}
+
 void FSKRX_Start(uint8_t mode)
 {
-	(void)mode;                          /* kept in the exported signature; all values select FSKRX_MODE_APRS */
-	s_st.mode = FSKRX_MODE_APRS;
+	if (s_on && s_st.mode == FSKRX_MODE_WIRE)
+		WIRE_Stop();
 	s_st.order = 0xFF;
 	s_on = true;
+#if DEBUGGING
+	if (s_opt & FSKRX_OPT_WIRE)
+		mode = FSKRX_MODE_WIRE;
+#endif
+	if (mode == FSKRX_MODE_WIRE && wire_start()) {
+		s_st.mode = FSKRX_MODE_WIRE;
+		s_in_packet = false;
+		return;
+	}
+	s_st.mode = FSKRX_MODE_APRS;         /* any other value, or the wire taken: the chip's modem */
 	arm();
 }
 
 void FSKRX_Stop(void)
 {
-	if (s_on)
-		BK4819_FskRxOff();
+	if (s_on) {
+		if (s_st.mode == FSKRX_MODE_WIRE)
+			WIRE_Stop();
+		else
+			BK4819_FskRxOff();
+	}
 	s_on = false;
 	s_in_packet = false;
 	s_got = 0;
@@ -111,7 +211,7 @@ void FSKRX_SetSync(uint16_t hi, uint16_t lo)
 {
 	s_fix_hi = hi;
 	s_fix_lo = lo;
-	if (s_on)
+	if (s_on && s_st.mode != FSKRX_MODE_WIRE)
 		arm();
 }
 
@@ -164,7 +264,7 @@ bool FSKRX_SetReg(uint8_t reg, uint16_t v)
 	if (reg == 0x59)
 		v &= 0x0FFFu;                    /* bits 15-12 are the driver's: RX on, FIFO clear */
 	*f = v;
-	if (s_on)
+	if (s_on && s_st.mode != FSKRX_MODE_WIRE)
 		arm();
 	return true;
 }
@@ -181,7 +281,12 @@ uint16_t FSKRX_Rearm(void)
 
 void FSKRX_SetOpt(uint8_t opt)
 {
+	bool wire = (s_opt & FSKRX_OPT_WIRE) != 0;
+
 	s_opt = opt;
+	if (s_on && wire != ((opt & FSKRX_OPT_WIRE) != 0))   /* at once: the wire, or the chip's modem (not stopped
+	                                                      * first: FSKRX_Start brings back the audio the chip muted) */
+		FSKRX_Start((opt & FSKRX_OPT_WIRE) ? FSKRX_MODE_WIRE : FSKRX_MODE_APRS);
 }
 
 uint8_t FSKRX_Opt(void)
@@ -202,6 +307,16 @@ uint16_t FSKRX_Gap(void)
 uint16_t FSKRX_Reps(void)
 {
 	return s_reps;
+}
+
+uint16_t FSKRX_Lost(void)
+{
+	return s_on && s_st.mode == FSKRX_MODE_WIRE ? s_u.wire.w.lost : 0u;
+}
+
+uint32_t FSKRX_WireMs(void)
+{
+	return s_on && s_st.mode == FSKRX_MODE_WIRE ? SYSTEM_Ms() - s_u.wire.w.start : 0u;
 }
 
 /* the re-arm of the timer and of FSKRX_OPT_ONSET; with FSKRX_OPT_RESET the modem is turned off first (REG_58 bit 0) */
@@ -275,6 +390,26 @@ static void trace_words(const uint16_t *w, unsigned n)
 #define trace_words(w, n) ((void)0)
 #endif
 
+/* a good frame from receiver k: counted, and "#fsk frame K N" */
+static void frame_event(unsigned k, unsigned got)
+{
+	s_st.order = (uint8_t)k;
+	s_st.frames++;
+#if MON_ENABLE
+	{
+		char b[16], *o = b;
+
+		o = trace_dec(o, k);
+		*o++ = ' ';
+		o = trace_dec(o, got);
+		*o = 0;
+		MON_Event("fsk frame", b);
+	}
+#else
+	(void)got;
+#endif
+}
+
 /* one byte to receiver k, its bits high first (k bit 0 clear) or low first */
 static unsigned feed(int k, uint8_t b)
 {
@@ -342,20 +477,8 @@ static unsigned word(uint16_t w)
 			s_st.bad++;
 		if (got) {
 			n = got;
-			s_st.order = (uint8_t)k;
 			s_learned = (uint8_t)k;
-			s_st.frames++;
-#if MON_ENABLE
-			{
-				char b[16], *o = b;
-
-				o = trace_dec(o, (unsigned)k);
-				*o++ = ' ';
-				o = trace_dec(o, got);
-				*o = 0;
-				MON_Event("fsk frame", b);
-			}
-#endif
+			frame_event((unsigned)k, got);
 		}
 	}
 	return n;
@@ -396,6 +519,66 @@ static void end_event(const char *what)
 #define end_event(what) MON_Event("fsk", what)
 #endif
 
+/* the same frame as the last one handed out, this soon: another slicer's copy */
+static bool wire_dup(Wire_t *w, const uint8_t *buf, unsigned n)
+{
+	uint16_t fcs = (uint16_t)(buf[n] | buf[n + 1u] << 8);   /* AX25_RxBit leaves the FCS after the frame */
+	uint32_t now = SYSTEM_Ms();
+
+	if (w->len == n && w->fcs == fcs && (uint32_t)(now - w->ms) < WIRE_DUP_MS)
+		return true;
+	w->len = (uint16_t)n;
+	w->fcs = fcs;
+	w->ms = now;
+	return false;
+}
+
+/* The wire's bits from the interrupt to each slicer's AX.25 receiver; one new frame at most. */
+static unsigned wire_poll(const uint8_t **frame)
+{
+	Wire_t *w = &s_u.wire.w;
+
+#if MON_ENABLE
+	if (w->lost != w->lost_seen) {       /* "#fsk lost N": bits the rings could not hold since the wire started */
+		char b[16], *o = b;
+
+		w->lost_seen = w->lost;
+		o = trace_dec(o, w->lost_seen);
+		*o = 0;
+		MON_Event("fsk lost", b);
+	}
+#endif
+	for (unsigned k = 0; k < AFSK_SLICERS; k++) {
+		Ax25Rx_t *r = &s_u.wire.rx[k];
+		uint16_t t = w->tail[k], h = w->head[k];
+
+		while (t != h) {
+			bool bit = (w->q[k][t >> 3] >> (t & 7u) & 1u) != 0;
+			uint16_t bad = r->bad_fcs;
+			unsigned got;
+
+			t = (uint16_t)(t + 1u == WQ_BITS ? 0u : t + 1u);
+			if (k == 0 && ++w->bits >= 16u) {
+				w->bits = 0;
+				s_st.words++;
+			}
+			got = AX25_RxBit(r, bit);
+			if (r->bad_fcs != bad)
+				s_st.bad++;
+			if (got && !wire_dup(w, r->buf, got)) {
+				w->tail[k] = t;
+				for (unsigned j = 0; j < got; j++)
+					s_out[j] = r->buf[j];
+				frame_event(k, got);
+				*frame = s_out;
+				return got;
+			}
+		}
+		w->tail[k] = t;
+	}
+	return 0;
+}
+
 unsigned FSKRX_Poll(const uint8_t **frame)
 {
 	uint16_t f;
@@ -406,6 +589,8 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 
 	if (!s_on)
 		return 0;
+	if (s_st.mode == FSKRX_MODE_WIRE)
+		return wire_poll(frame);
 	if (!BK4819_FskRxArmed()) {          /* RADIO_Apply or the DTMF decoder took the chip back */
 		arm();
 		return 0;

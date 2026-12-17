@@ -11,7 +11,7 @@ FW_SRC := src/main.c src/board.c src/variant/nrf.c src/app/app.c src/app/apptx.c
        src/app/apps.c src/app/spectrum.c src/app/meter.c src/app/chbook.c src/app/sysinfo.c src/app/snake.c \
        src/app/fmradio.c src/app/fmdiag.c src/app/bcast.c src/platform/jl_sdk/fmrx.c src/platform/jl_sdk/fm_glue.c src/radio/rds.c \
        src/ui/screen_apps.c src/ui/status.c \
-       src/app/monitor.c src/app/monpic.c src/app/remset.c src/app/aprs.c src/radio/ax25.c src/radio/aprs.c src/radio/fskrx.c src/radio/fsktx.c \
+       src/app/monitor.c src/app/monpic.c src/app/remset.c src/app/aprs.c src/radio/ax25.c src/radio/aprs.c src/radio/afsk.c src/radio/fskrx.c src/radio/fsktx.c \
        src/app/subghz.c src/radio/ook.c \
        src/app/weather.c src/app/heard.c src/app/morseapp.c \
        src/app/fcopy.c \
