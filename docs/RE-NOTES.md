@@ -77,11 +77,28 @@ that no profile value fixed:
 REG_58 bits 7-6 = 10 (`!fsk 58 3383`) raised the opening syncs from 18% (9 of 49 signals) to 34% (16 of 47) in an A/B
 on the same traffic, with no more frames, and widened some 1-bit blips. No help: RX mode 7 with tone 1 (`58 3FC3`,
 `70 80E0`), RX bandwidth 100, RX gain 2, AFC off, re-arming every 80 ms; worse: de-emphasis on, a 1-byte preamble
-(`59 0008`), and `43 7E28` (no post-FM gain: the 1-bit blips are lost). Whether the repeats come from the reads or
-from the chip's modem is open. `!fsk gap US` pauses between the reads of a batch, `!fsk` counts the repeats (`reps`),
-and the packet's end event becomes `#fsk done G R` (G the longest ms between two FIFO batches, R the packet's repeated
-words). `!fsk opt N` tries fresh sync searches (1: re-arm when a signal comes; 2: turn the modem off at each such
-re-arm, REG_58 bit 0; 4: the `rearm` timer only while a signal is there).
+(`59 0008`), and `43 7E28` (no post-FM gain: the 1-bit blips are lost). `!fsk gap US` pauses between the reads of a
+batch (at most 2000 µs), `!fsk` counts the repeats (`reps`), and the packet's end event becomes `#fsk done G R` (G the
+longest ms between two FIFO batches, R the packet's repeated words). `!fsk opt N` tries fresh sync searches (1:
+re-arm when a signal comes; 2: turn the modem off at each such re-arm, REG_58 bit 0; 4: the `rearm` timer only while
+a signal is there).
+
+A gap test on the same radio (2026-12-17, debug build 56fc2fb, the APRS app's cable TNC mode, ordinary traffic, 20
+minutes at each value, receive only, the rest of the profile at its defaults):
+
+| `!fsk gap` | Signals | Syncs | Frames | Repeated words | Syncs with no repeats |
+|---|---|---|---|---|---|
+| 0 | 23 | 13 | 1 | 58 of 1630 (3.6%) | 2 of 13 |
+| 200 | 17 | 7 | 1 | 18 of 893 (2.0%) | 4 of 7 |
+| 1000 | 20 | 10 | 0 | 31 of 1143 (2.7%) | 3 of 9 read to the end |
+
+G stayed at 94-98 ms. A pause lowered the repeats a little, a five times longer one did not lower them further, and
+they never went away; the difference in syncs with no repeats could be chance (about 1 in 9), since a few syncs with
+9-16 repeats make most of the count. With repeats also at a batch's first read, they most likely come from the chip's
+FIFO, not from the reads, and a pause is no fix. Both frames came from syncs with no repeats. One sync on the opening
+flags with no repeats still failed: its address fields had two single-bit errors (each one NRZI level: an L of a
+callsign read as 0x9E for 0x98, and an A as 0xB2 for 0x82) on a strong signal, so the chip's demodulator also
+makes plain bit errors that putting lost words back would not fix.
 
 ### FSK modem values for sending APRS (experimental, not tried on a radio)
 

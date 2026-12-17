@@ -228,8 +228,13 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
   - NRFB V0.05, debug build 632f58c with the monitor (2026-12-16/17): 3 of 20 Dire Wolf test packets, then a few of
     ~200 strong packets of ordinary traffic overnight, at every profile value tried. Not passing: see RE-NOTES, the
     overnight log under "Tuning it on the air"
-- [ ] APRS receive, debug build: on the same traffic, `!fsk gap 200` against `!fsk gap 0`: whether the repeated words
+  - NRFB V0.05, debug build 56fc2fb in the APRS app's cable TNC mode (2026-12-17): 2 frames from 60 signals of
+    ordinary traffic in an hour. Not passing
+- [x] APRS receive, debug build: on the same traffic, `!fsk gap 200` against `!fsk gap 0`: whether the repeated words
   (`reps` in `!fsk`, R in `#fsk done G R`) change; G stays near 93 ms (7 words at 1200 bit/s)
+  - NRFB V0.05, one radio, debug build 56fc2fb (2026-12-17, 20 minutes each, receive only): 3.6% of words repeated at
+    `gap 0`, 2.0% at `gap 200`, 2.7% at `gap 1000`; G 94-98 ms; no more frames. A pause is no fix (RE-NOTES, the gap
+    test under "Tuning it on the air")
 - [ ] APRS send through the modem (`SYS_FEATURE_FSKTX`, into a dummy load or on a clear frequency): another station or Dire Wolf decodes the beacon; which order (0-3) it decodes in; the tones on a second receiver (1200/1800 expected)
 - [ ] APRS send through the modem: the deviation is close to the tone generator's; the packet is not cut short (`stat`: OK, not NO_DONE or SHORT); NRF and NRFB
 - [ ] APRS: OK counts up on real packets in mode M1 (the new receive values)
