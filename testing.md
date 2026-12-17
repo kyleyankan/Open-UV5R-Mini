@@ -230,6 +230,9 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
     overnight log under "Tuning it on the air"
   - NRFB V0.05, debug build 56fc2fb in the APRS app's cable TNC mode (2026-12-17): 2 frames from 60 signals of
     ordinary traffic in an hour. Not passing
+  - The same, with `!fsk opt` 1, 3 and 7 (`rearm 150`): 6 frames from 51 signals, all from syncs at the signal's
+    start, none from the options; with the antenna off (-70 dBm): 0 from 14. Not passing (RE-NOTES, "Tuning it on
+    the air")
 - [x] APRS receive, debug build: on the same traffic, `!fsk gap 200` against `!fsk gap 0`: whether the repeated words
   (`reps` in `!fsk`, R in `#fsk done G R`) change; G stays near 93 ms (7 words at 1200 bit/s)
   - NRFB V0.05, one radio, debug build 56fc2fb (2026-12-17, 20 minutes each, receive only): 3.6% of words repeated at

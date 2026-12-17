@@ -100,6 +100,24 @@ flags with no repeats still failed: its address fields had two single-bit errors
 callsign read as 0x9E for 0x98, and an A as 0xB2 for 0x82) on a strong signal, so the chip's demodulator also
 makes plain bit errors that putting lost words back would not fix.
 
+The fresh sync searches, the same day and radio (20 minutes each, receive only, `gap 0`):
+
+| Setting | Signals | Frames | Synced by the poll that first saw the carrier | Synced 1-500 ms after it |
+|---|---|---|---|---|
+| `opt 0` (the three gap blocks) | 60 | 2 | 8 | 0 |
+| `opt 1` (re-arm when a signal comes) | 17 | 2 | 3 | 0 |
+| `opt 3` (the same, the modem off and on) | 15 | 1 | 2 | 0 |
+| `opt 7`, `rearm 150` (also every 150 ms while a signal is there) | 19 | 3 | 5 | 0 |
+
+Every frame came from a sync at or before the poll that first saw the carrier, which the options don't change; a
+search started during the signal, once or every 150 ms, with or without turning the modem off, never synced on the
+opening flags, only on the closing ones. Nearly every signal read the same -10 dBm (RSSI 300 for 328 of the 364 in
+the log since the evening before), most likely one station nearby. With the radio's antenna off (-70 dBm, 18 minutes,
+14 signals) 4 synced at the start, all with 6-11 repeated words, none gave a frame, and 6.2% of the words were
+repeats (101 of 1627): a weaker signal is worse, not better. No profile value, read timing, re-arm or signal level
+tried fixes the chip's modem for APRS; the way left is the receive-audio wire ([RX-WIRE](RX-WIRE.md)) and a software
+Bell 202 demodulator.
+
 ### FSK modem values for sending APRS (experimental, not tried on a radio)
 
 `src/radio/fsktx.c` (`s_cfg`) sends an AX.25 frame through the chip's FFSK transmitter instead of switching the tone
