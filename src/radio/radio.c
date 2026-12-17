@@ -1211,8 +1211,7 @@ static void pitch_off(void)
 		return;
 	s_cw_tx.pitch = false;
 	BK4819_TxTonesOff();
-	BK4819_TxMonitor(false);
-	BK4819_SetVolume(gVfo.volume);
+	BK4819_TxMonitor(false);            /* REG_48 untouched: no volume to put back while transmitting */
 	IO_Amp(AUDIO_TONE, false);
 }
 
@@ -1356,7 +1355,6 @@ void RADIO_TxToneOff(void)
 	BK4819_TxTonesOff();
 	if (s_txmon) {
 		BK4819_TxMonitor(false);
-		BK4819_SetVolume(gVfo.volume);
 		IO_Amp(AUDIO_TONE, false);
 	}
 	s_txtone = s_txmon = false;

@@ -51,7 +51,9 @@ typedef enum { BK4819_TONE_OFF = 0, BK4819_TONE_CTCSS, BK4819_TONE_DCS_N, BK4819
 #define BK4819_REG30_VCO_CAL       (1u << 15)
 #define BK4819_REG30_PA_GAIN       (1u << 3)
 #define BK4819_REG30_MIC_ADC       (1u << 2)
+#define BK4819_REG30_AF_DAC        (1u << 9)
 #define BK4819_REG30_TX_ON         0xC1FEu
+#define BK4819_REG30_TX_TONE       ((BK4819_REG30_TX_ON | BK4819_REG30_AF_DAC) & ~BK4819_REG30_MIC_ADC)   /* 0xC3FA */
 #define BK4819_REG30_PLL_VCO       0x01F0u
 #define BK4819_REG40_TX_DEVIATION  (1u << 12)
 
@@ -134,7 +136,7 @@ void     BK4819_TailTone(bool dcs, uint8_t level);  /* squelch tail elimination 
 void     BK4819_TxTonesOn(bool dual);                /* dual: DTMF generator; else one tone */
 void     BK4819_TxTonePair(uint16_t w1, uint16_t w2);
 void     BK4819_TxTonesOff(void);
-void     BK4819_TxMonitor(bool on);                  /* tone heard locally, mic out (stock TX mode 4) */
+void     BK4819_TxMonitor(bool on);                  /* tone heard locally, mic out (stock TX mode 4); REG_48 left */
 void     BK4819_CssScanStart(void);
 /* BK4819_TONE_DCS_N: *value = the 23-bit word heard; BK4819_TONE_CTCSS: *value = 0.1 Hz; BK4819_TONE_OFF: nothing */
 BK4819_Tone_t BK4819_CssScanRead(uint32_t *value);

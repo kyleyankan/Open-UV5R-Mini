@@ -987,13 +987,24 @@ LCD PB4 and PB5 (PB5 = pin 48, LCD chip select), power PB10 and PB11, PTT-B PA12
 | One tone on | `sub_01E40B24(1)` | `REG_70 = (REG_70 \| 0xBC00) & 0xFCFF`, then TX mode 4 |
 | One tone frequency | `sub_01E40B52(f)` | `REG_71 = f x 1032444 / 10000`, f in 10 Hz; codes 17-20 = 100, 145, 175, 210 (bytes at `0x01E654A2`) |
 | Off | `0x01E5072C` | `REG_71/72 = 0`, `REG_24` bit 5 cleared, `REG_70 = 0`, back to TX mode 2, AF mute, amp source 4 off |
-| Heard locally | `sub_01E510A2`, setting `0x09` bit 0 | TX mode 4 (`REG_30 = 0xC3FA`, the mic out), `SetAF(241)` = `REG_47 = 0x6140`, `REG_48 = 0xB8A2` |
+| Heard locally | `sub_01E510A2`, setting `0x09` bit 0 | TX mode 4 (`REG_30 = 0xC3FA`, the mic out), `SetAF(241)` = `REG_47 = 0x6140`, `REG_48 = 0xB8A2`. Ours (`BK4819_TxMonitor`): `REG_30 = 0xC3FA` without the 0 first, AF FM, `REG_48` left as it is (below) |
 | Roger beep | `sub_01E4DCC2`, setting `0x17` | the above with 1000 Hz then 850 Hz, 40 ms each |
 | Tail elimination | `sub_01E4D7BA(1)` from `sub_01E4DCC2`, setting `0x14` | no tone or CTCSS: `REG_51 = (level \| 0x9000) & 0x907F`, `REG_07 = 1137` (55 Hz), `REG_52` bits 13-15 cleared; DCS: `REG_52` bit 15 set. Off: `REG_51 = 0` |
 | Transmit tail | `sub_01E4DCC2` sets a 16-bit count at `0x198C0+2797` to 40; the 10 ms tick (`0x01E55044`, inside the 2 ms timer's divide-by-5) counts it down and the main loop (`0x01E4FB9E`) keeps transmitting until 0 | 400 ms after PTT is let go, with or without the settings above |
 
 `sub_01E510A2(code)` is called only from the key handler during transmit (`0x01E5457E`): digits give their own code,
 four other keys give 12-15. `sub_01E400D6(n)` is the amp vote: odd n = a source on, even = off (9/10 = tones).
+
+Stock's monitor sequence silenced the tone on the air on an NRFB V0.05 radio running ours (2026-12-16): APRS
+(`RADIO_SendAfsk`) and DTMF with SIDETONE KEYS gave a carrier with no tone, while DTMF with SIDETONE off and 1750 Hz
+(no monitor) were heard. A test app (TONE TEST, apps fork, not published) transmitted 1000 Hz in 1.5 s steps with one
+change at a time, listened to on a second radio. Heard in full: as PTT sets it, AF DAC on (`REG_30` bit 9), the mic
+out (bit 2), `0xC3FA` written straight, `REG_30 = 0` and back, AF FM, AF beep. Faded out during the step: every step
+with `REG_48 = 0xB8A2` (AF DAC on with AF as it was, with AF FM, with AF beep), quicker with the mic out too. Stock's
+whole sequence: silent. So `BK4819_TxMonitor` no longer writes `REG_48` (it keeps the volume setting's value, as
+receive set it) or `REG_30 = 0`, and nothing puts the volume back after it. Not yet tried: why `0xB8A2` fades the
+tone, whether stock firmware's own sidetone does the same, and whether the tone is heard on the transmitting radio's
+speaker with `REG_48` at the volume.
 
 ### PTT-ID (stock `sub_01E4DABA`, sent by `0x01E531D8`)
 

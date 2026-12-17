@@ -188,6 +188,11 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
 - [ ] Squelch 1 opens on a weak station the monitor hears (162.400 read -118 dBm), stays open while it is there and closes when it goes; 2 to 9 open on progressively stronger signals (2026-12-05: no level but 0 opened on it)
 - [ ] TIMER: start it, EXIT, open TIMER again: it shows the time still running and keeps counting (the app takes the clocks back)
 - [ ] DTMF: hold PTT and press a digit, * or #: the tone goes out while the key is down (1.0.20 sent none)
+- [ ] Tones heard locally while transmitting no longer use stock's `REG_48 = 0xB8A2`, which faded the tone out on the
+  air on NRFB V0.05 and left a silent carrier (2026-12-17; docs/RE-NOTES.md, "Tones sent while transmitting"). On a
+  second radio, each heard for its whole length without fading: DTMF with SIDETONE KEYS (a key held during PTT), the
+  roger beep, RICKROLL (`RADIO_TxPitch`), a packet from `RADIO_SendAfsk` (APRS 1.7 on TONE). On the transmitting radio:
+  whether the tone is heard on its own speaker, and how loud. NRF and NRFB
 - [ ] An app that transmits (SPECTRUM or a game keys through its own leave, TONECALL): left with EXIT while it is keyed, the
   transmission ends with it, the red LED goes out and receive comes back
 - [ ] TX TIMEOUT 0 (unlimited): a PTT held for two minutes is not cut, and the next PTT works

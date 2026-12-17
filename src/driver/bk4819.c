@@ -534,6 +534,11 @@ void BK4819_DtmfRxOff(void)
  * - Frequency word: Hz x 10.32444 rounded, as stock's table at 0x01E66136 (941 Hz = 0x25F3, 770 Hz = 0x1F0E).
  * - Local monitor (stock mode 4 and SetAF(241), sub_01E3FC64 / sub_01E40AA0): REG_30 = 0 then 0xC3FA (the mic is
  *   left out), REG_47 = 0x6140 (AF out) and REG_48 = 0xB8A2 (a fixed AF gain). Back: REG_30 = 0xC1FE.
+ *   Ours leaves REG_48 alone and writes REG_30 straight, without the 0 first. On an NRFB V0.05 radio (2026-12-16, a
+ *   test app keying 1000 Hz with one change at a time, heard on a second radio): REG_48 = 0xB8A2 while transmitting
+ *   made the tone fade out, faster with the mic out, and stock's whole sequence left a silent carrier (APRS, DTMF with
+ *   SIDETONE on). Each of these alone was heard in full: AF DAC on, the mic out, 0xC3FA written straight, REG_30 = 0
+ *   and back, AF = FM, AF = beep. REG_48 keeps the volume setting's value meanwhile (docs/RE-NOTES.md).
  */
 uint16_t BK4819_ToneWord(uint16_t hz)
 {
@@ -566,13 +571,8 @@ void BK4819_TxTonesOff(void)
 
 void BK4819_TxMonitor(bool on)
 {
-	BK4819_WriteRegister(BK4819_REG_30, 0x0000);
-	BK4819_WriteRegister(BK4819_REG_30, on ? 0xC3FA : 0xC1FE);
-	if (on) {
-		BK4819_SetAF(BK4819_AF_FM);
-		BK4819_WriteRegister(BK4819_REG_48, 0xB8A2);
-	} else
-		BK4819_SetAF(BK4819_AF_MUTE);
+	BK4819_WriteRegister(BK4819_REG_30, on ? BK4819_REG30_TX_TONE : BK4819_REG30_TX_ON);
+	BK4819_SetAF(on ? BK4819_AF_FM : BK4819_AF_MUTE);
 }
 
 /* A DTMF code heard since the last call (0-15: 0-9, A, B, C, D, *, #), or -1. Stock: REG_02 cleared, then the code

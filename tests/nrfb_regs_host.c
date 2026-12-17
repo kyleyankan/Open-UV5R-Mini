@@ -23,6 +23,9 @@ static bool pin[256];
 static uint16_t regs[128];
 static unsigned nwrites;
 static uint32_t hash = 2166136261u;      /* FNV-1a over (register, value) of every write */
+static uint8_t wlog_reg[64];             /* the writes since wlog_n was last set to 0, in order */
+static uint16_t wlog_val[64];
+static unsigned wlog_n;
 static int edges, rd_bit;
 static uint8_t cmd;
 static uint16_t shift;
@@ -57,6 +60,11 @@ static void pin_set(uint8_t p, bool v)
 
 			regs[r] = shift;
 			nwrites++;
+			if (wlog_n < sizeof wlog_reg) {
+				wlog_reg[wlog_n] = r;
+				wlog_val[wlog_n] = shift;
+			}
+			wlog_n++;
 			for (int i = 0; i < 3; i++)
 				hash = (hash ^ b[i]) * 16777619u;
 		}
@@ -338,6 +346,47 @@ static void check_chip(void)
 	chip_id = 0x4819;
 }
 
+/* The tone heard locally while transmitting (DTMF with SIDETONE on, roger beep, RADIO_TxPitch, RADIO_SendAfsk): REG_30
+ * straight to 0xC3FA (AF DAC in, mic out) and back to 0xC1FE, AF out and back to mute, and REG_48 left as it was: stock's
+ * REG_30 = 0 first and REG_48 = 0xB8A2 left a silent carrier on an NRFB V0.05 radio (docs/RE-NOTES.md, "Tones sent
+ * while transmitting"). */
+static void check_monitor(void)
+{
+#ifdef KIND_NRFB
+	const uint16_t af = 0x6042;
+#else
+	const uint16_t af = 0x6040;
+#endif
+
+	CHECK(BK4819_REG30_TX_TONE == 0xC3FAu, "BK4819_REG30_TX_TONE = %04X, wanted C3FA", (unsigned)BK4819_REG30_TX_TONE);
+	memset(regs, 0, sizeof regs);
+	scenario(true);
+	for (int on = 1; on >= 0; on--) {
+		unsigned n30 = 0;
+		uint16_t v30 = 0;
+
+		regs[0x30] = on ? 0xC1FE : 0xC3FA;
+		regs[0x48] = 0xB3AF;                 /* the volume setting's value, as receive left it */
+		wlog_n = 0;
+		BK4819_TxMonitor(on);
+		CHECK(wlog_n <= sizeof wlog_reg, "monitor %s: %u writes", on ? "on" : "off", wlog_n);
+		for (unsigned i = 0; i < wlog_n && i < sizeof wlog_reg; i++) {
+			CHECK(wlog_reg[i] != 0x48, "monitor %s: REG_48 written (%04X)", on ? "on" : "off", wlog_val[i]);
+			CHECK(wlog_reg[i] == 0x30 || wlog_reg[i] == 0x47 || wlog_reg[i] == 0x48, "monitor %s: other register REG_%02X "
+			      "written (%04X)", on ? "on" : "off", wlog_reg[i], wlog_val[i]);
+			if (wlog_reg[i] == 0x30) {
+				n30++;
+				v30 = wlog_val[i];
+			}
+		}
+		CHECK(n30 == 1 && v30 == (on ? 0xC3FA : 0xC1FE), "monitor %s: %u REG_30 writes, the last %04X", on ? "on" : "off",
+		      n30, v30);
+		CHECK(regs[0x47] == (uint16_t)(af | (on ? 0x100u : 0u)), "monitor %s: REG_47 = %04X", on ? "on" : "off",
+		      regs[0x47]);
+		CHECK(regs[0x48] == 0xB3AF, "monitor %s: REG_48 = %04X", on ? "on" : "off", regs[0x48]);
+	}
+}
+
 int main(void)
 {
 	scenario(true);
@@ -359,6 +408,7 @@ int main(void)
 	check_filters();
 	check_rxtx();
 	check_chip();
+	check_monitor();
 	/* the whole script: NRF writes what it wrote before NRFB was set up like stock */
 	memset(regs, 0, sizeof regs);
 	nwrites = 0;
