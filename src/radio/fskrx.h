@@ -55,6 +55,21 @@ bool     FSKRX_GetReg(uint8_t reg, uint16_t *v);
 bool     FSKRX_SetReg(uint8_t reg, uint16_t v);
 void     FSKRX_SetRearm(uint16_t ms);
 uint16_t FSKRX_Rearm(void);
+/* Tests of the sync search and of the FIFO (2026-12-17), all off by default:
+ *   FSKRX_OPT_ONSET    re-arm when a signal comes (RADIO_Carrier rises) and no packet is being read
+ *   FSKRX_OPT_RESET    every test re-arm (the timer, ONSET) turns the modem off first (REG_58 bit 0), not just RX
+ *   FSKRX_OPT_CARRIER  the re-arm timer runs only while a signal is there
+ * FSKRX_SetGap: a pause of this many us between the FIFO reads of a batch, 0 none. FSKRX_Reps: FIFO words read twice
+ * in a row (flag fill aside) since power-on; a word repeated this way stands in for a word lost (2026-12-17 log). The
+ * packet's end event says "done G R" / "tail G R": G the longest ms between two FIFO batches, R its repeated words. */
+#define FSKRX_OPT_ONSET   1u
+#define FSKRX_OPT_RESET   2u
+#define FSKRX_OPT_CARRIER 4u
+void     FSKRX_SetOpt(uint8_t opt);
+uint8_t  FSKRX_Opt(void);
+void     FSKRX_SetGap(uint16_t us);
+uint16_t FSKRX_Gap(void);
+uint16_t FSKRX_Reps(void);
 #endif
 
 #endif

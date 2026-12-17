@@ -353,18 +353,26 @@ static bool run(const char *s)
 		return true;
 	}
 #if DEBUGGING
-	if (is(s, "fsk")) {                  /* the FSK receive profile (radio/fskrx.h): !fsk, !fsk R V, !fsk rearm MS */
+	if (is(s, "fsk")) {                  /* the FSK receive profile (radio/fskrx.h): !fsk, !fsk R V, !fsk rearm MS,
+	                                      * !fsk opt N, !fsk gap US */
 		static const uint8_t FSK_REGS[] = { 0x58, 0x59, 0x70, 0x71, 0x72, 0x5C, 0x43, 0x48, 0x2B, 0x54, 0x55, 0x75 };
 		const FskRxStat_t *st = FSKRX_Stat();
-		const uint16_t c5[5] = { st->syncs, st->done, st->words, st->frames, st->bad };
+		const uint16_t c6[6] = { st->syncs, st->done, st->words, st->frames, st->bad, FSKRX_Reps() };
 		uint16_t f;
 
 		s = after(s);
-		if (is(s, "rearm")) {
+		if (is(s, "rearm") || is(s, "opt") || is(s, "gap")) {
+			char which = *s;
+
 			s = after(s);
 			if (!dec(&s, &n))
 				return false;
-			FSKRX_SetRearm((uint16_t)(n > 60000u ? 60000u : n));
+			if (which == 'r')
+				FSKRX_SetRearm((uint16_t)(n > 60000u ? 60000u : n));
+			else if (which == 'o')
+				FSKRX_SetOpt((uint8_t)(n & 7u));
+			else
+				FSKRX_SetGap((uint16_t)(n > 2000u ? 2000u : n));
 		} else if (*s && (!hex(&s, &a) || a > 0xFFu || !hex(&s, &v) || !FSKRX_SetReg((uint8_t)a, (uint16_t)v)))
 			return false;
 		o = put(b, "@fsk");
@@ -375,11 +383,15 @@ static bool run(const char *s)
 				*o++ = '=';
 				o = phex(o, f, 4);
 			}
-		o = put(o, " rearm=");           /* decimal ms, as it is set */
-		{
+		for (unsigned i = 0; i < 3u; i++) {  /* rearm on this line; the tests on the next; decimal, as they are set */
+			static const char *const NAME[3] = { " rearm=", "@fsk opt=", " gap=" };
+			const unsigned val[3] = { FSKRX_Rearm(), FSKRX_Opt(), FSKRX_Gap() };
 			char t[6];
-			unsigned k = 0, r = FSKRX_Rearm();
+			unsigned k = 0, r = val[i];
 
+			if (i == 1u)
+				MON_Line(b);
+			o = put(i == 1u ? b : o, NAME[i]);
 			do
 				t[k++] = (char)('0' + r % 10u);
 			while ((r /= 10u) != 0 && k < sizeof t);
@@ -388,10 +400,10 @@ static bool run(const char *s)
 			*o = 0;
 		}
 		MON_Line(b);
-		o = put(b, "@fsk syncs done words frames bad");   /* the counts since power-on */
-		for (unsigned i = 0; i < 5u; i++) {
+		o = put(b, "@fsk syncs done words frames bad reps");   /* the counts since power-on */
+		for (unsigned i = 0; i < 6u; i++) {
 			*o++ = ' ';
-			o = phex(o, c5[i], 4);
+			o = phex(o, c6[i], 4);
 		}
 		MON_Line(b);
 		return true;

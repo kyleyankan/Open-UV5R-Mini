@@ -225,6 +225,11 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
     it sends its own Bell 202 tones, not `RADIO_SendAfsk`), on TONE, decoded by a receive-only igate and seen on
     APRS-IS. Heard straight from the radio: no digipeater repeated them
 - [ ] APRS receive after the FFSK 1200/2400 profile change: repeated beacons without the monitor, and on NRFB (one KD3ABW-1 beacon decoded on NRF V0.27 with the monitor attached, 2026-12-15)
+  - NRFB V0.05, debug build 632f58c with the monitor (2026-12-16/17): 3 of 20 Dire Wolf test packets, then a few of
+    ~200 strong packets of ordinary traffic overnight, at every profile value tried. Not passing: see RE-NOTES, the
+    overnight log under "Tuning it on the air"
+- [ ] APRS receive, debug build: on the same traffic, `!fsk gap 200` against `!fsk gap 0`: whether the repeated words
+  (`reps` in `!fsk`, R in `#fsk done G R`) change; G stays near 93 ms (7 words at 1200 bit/s)
 - [ ] APRS send through the modem (`SYS_FEATURE_FSKTX`, into a dummy load or on a clear frequency): another station or Dire Wolf decodes the beacon; which order (0-3) it decodes in; the tones on a second receiver (1200/1800 expected)
 - [ ] APRS send through the modem: the deviation is close to the tone generator's; the packet is not cut short (`stat`: OK, not NO_DONE or SHORT); NRF and NRFB
 - [ ] APRS: OK counts up on real packets in mode M1 (the new receive values)

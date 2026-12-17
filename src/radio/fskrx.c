@@ -55,6 +55,12 @@ static uint8_t     s_learned = 0xFF;     /* FSKRX_LearnedOrder */
 static uint16_t    s_rearm_ms;           /* FSKRX_SetRearm */
 static bool        s_car;                /* RADIO_Carrier at the last poll */
 static uint32_t    s_car_t;              /* SYSTEM_Ms when it came */
+static uint8_t     s_opt;                /* FSKRX_SetOpt */
+static uint16_t    s_gap_us;             /* FSKRX_SetGap */
+static uint16_t    s_prev_w;             /* the packet's word before, for the repeat count */
+static uint16_t    s_reps, s_pkt_reps;   /* a word read twice in a row: since power-on, in this packet */
+static uint32_t    s_batch_t;            /* SYSTEM_Ms of this packet's last FIFO batch, 0 none yet */
+static uint16_t    s_gap_max;            /* the longest time between two FIFO batches of this packet */
 #endif
 
 static void arm(void)
@@ -172,6 +178,52 @@ uint16_t FSKRX_Rearm(void)
 {
 	return s_rearm_ms;
 }
+
+void FSKRX_SetOpt(uint8_t opt)
+{
+	s_opt = opt;
+}
+
+uint8_t FSKRX_Opt(void)
+{
+	return s_opt;
+}
+
+void FSKRX_SetGap(uint16_t us)
+{
+	s_gap_us = us;
+}
+
+uint16_t FSKRX_Gap(void)
+{
+	return s_gap_us;
+}
+
+uint16_t FSKRX_Reps(void)
+{
+	return s_reps;
+}
+
+/* the re-arm of the timer and of FSKRX_OPT_ONSET; with FSKRX_OPT_RESET the modem is turned off first (REG_58 bit 0) */
+static void rearm(void)
+{
+	if (s_opt & FSKRX_OPT_RESET)
+		BK4819_WriteRegister(BK4819_REG_58, (uint16_t)(s_cfg.rx_ctrl & ~1u));
+	arm();
+}
+
+/* AX.25 flag fill (FE FE and its rotations, either polarity): the same word twice there is normal */
+static bool flag_fill(uint16_t w)
+{
+	uint8_t b = (uint8_t)w;
+	unsigned ones = 0;
+
+	if ((w >> 8) != b)
+		return false;
+	for (; b; b &= (uint8_t)(b - 1u))
+		ones++;
+	return ones == 1u || ones == 7u;
+}
 #endif
 
 #if MON_ENABLE
@@ -247,6 +299,13 @@ static unsigned word(uint16_t w)
 
 	if (w == 0xFFFFu || w == 0x0000u)   /* FIFO empty, or no carrier: a valid HDLC tone word is never 16 equal levels */
 		return 0;
+#if DEBUGGING
+	if (s_got && w == s_prev_w && !flag_fill(w)) {
+		s_reps++;
+		s_pkt_reps++;
+	}
+	s_prev_w = w;
+#endif
 	first = s_got == 0;
 	if (s_got < 4u)
 		s_st.last[s_got] = w;
@@ -318,10 +377,32 @@ static unsigned drain(void)
 	return n;
 }
 
+#if DEBUGGING
+/* "#fsk done G R" / "#fsk tail G R": the longest time in ms between two FIFO batches of the packet, and its words
+ * read twice in a row */
+static void end_event(const char *what)
+{
+	char b[32], *o = b;
+
+	o = put_s(o, what);
+	*o++ = ' ';
+	o = trace_dec(o, s_gap_max);
+	*o++ = ' ';
+	o = trace_dec(o, s_pkt_reps);
+	*o = 0;
+	MON_Event("fsk", b);
+}
+#else
+#define end_event(what) MON_Event("fsk", what)
+#endif
+
 unsigned FSKRX_Poll(const uint8_t **frame)
 {
 	uint16_t f;
 	unsigned n = 0, got;
+#if DEBUGGING
+	bool rose = false;
+#endif
 
 	if (!s_on)
 		return 0;
@@ -335,6 +416,7 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 		bool c = RADIO_Carrier();
 
 		if (c != s_car) {
+			rose = c;
 			char b[24], *o = b;
 			uint32_t now = SYSTEM_Ms();
 
@@ -356,6 +438,9 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 		for (int k = 0; k < 4; k++)
 			AX25_RxInit(&s_rx[k]);
 #if DEBUGGING
+		s_pkt_reps = 0;
+		s_gap_max = 0;
+		s_batch_t = 0;
 		{
 			/* "#fsk sync MS RSSI": MS since the signal came (0 with none) */
 			char b[24], *o = b;
@@ -374,8 +459,19 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 		uint16_t w[FULL_WORDS];
 
 		s_t = SYSTEM_Ms();
+#if DEBUGGING
+		if (s_in_packet) {
+			if (s_batch_t && s_t - s_batch_t > s_gap_max)
+				s_gap_max = (uint16_t)(s_t - s_batch_t > 0xFFFFu ? 0xFFFFu : s_t - s_batch_t);
+			s_batch_t = s_t;
+		}
+#endif
 		for (unsigned i = 0; i < FULL_WORDS; i++) {
 			w[i] = BK4819_FskRead();
+#if DEBUGGING
+			if (s_gap_us && i + 1u < FULL_WORDS)
+				SYSTEM_DelayUs(s_gap_us);    /* a test: does a pause between FIFO reads change the repeats? */
+#endif
 			if ((got = word(w[i])) != 0)
 				n = got;
 		}
@@ -387,17 +483,20 @@ unsigned FSKRX_Poll(const uint8_t **frame)
 		if ((got = drain()) != 0)
 			n = got;
 		s_st.done++;
-		MON_Event("fsk", "done");
+		end_event("done");
 		arm();
 	} else if (s_in_packet && (uint32_t)(SYSTEM_Ms() - s_t) > TAIL_MS) {
 		if ((got = drain()) != 0)
 			n = got;
-		MON_Event("fsk", "tail");
+		end_event("tail");
 		arm();
 	}
 #if DEBUGGING
-	else if (!s_in_packet && s_rearm_ms && (uint32_t)(SYSTEM_Ms() - s_t) >= s_rearm_ms)
-		arm();                           /* the sync search starts again (a test: does a fresh start catch more?) */
+	else if (rose && (s_opt & FSKRX_OPT_ONSET) && !s_in_packet)
+		rearm();                         /* a test: a fresh sync search as the signal comes */
+	else if (!s_in_packet && s_rearm_ms && (!(s_opt & FSKRX_OPT_CARRIER) || s_car) &&
+	         (uint32_t)(SYSTEM_Ms() - s_t) >= s_rearm_ms)
+		rearm();                         /* the sync search starts again (a test: does a fresh start catch more?) */
 #endif
 	if (n)
 		*frame = s_out;

@@ -18,6 +18,9 @@ static unsigned nfifo, rdfifo, arms;
 static bool carrier;
 static uint16_t last_ctrl, last_pre;
 static char last_event[64];
+static unsigned writes58, delays;
+static uint16_t last58;
+static uint32_t delay_us;
 #endif
 
 uint32_t SYSTEM_Ms(void) { return now; }
@@ -46,6 +49,18 @@ uint16_t BK4819_FskRead(void) { return rdfifo < nfifo ? fifo[rdfifo++] : 0xFFFFu
 #include "radio/radio.h"
 bool RADIO_Carrier(void) { return carrier; }
 uint16_t BK4819_GetRSSI(void) { return 123; }
+void BK4819_WriteRegister(uint8_t reg, uint16_t v)
+{
+	if (reg == BK4819_REG_58) {
+		writes58++;
+		last58 = v;
+	}
+}
+void SYSTEM_DelayUs(uint32_t us)
+{
+	delays++;
+	delay_us = us;
+}
 void MON_Event(const char *kind, const char *text)
 {
 	snprintf(last_event, sizeof last_event, "%s %s", kind, text);
@@ -232,6 +247,74 @@ int main(void)
 		now += 350; (void)FSKRX_Poll(&got);
 		CHECK(arms == 2u, "the timer re-armed inside a packet");
 		FSKRX_SetRearm(0);
+		FSKRX_Stop();
+		cases++;
+
+		/* words read twice in a row are counted (flag fill aside), and the packet's end event gives the longest
+		 * time between two FIFO batches and the packet's repeats */
+		static const uint16_t REP[14] = { 0xFEFE, 0xFEFE, 0x1234, 0x1234, 0x5678, 0x5678, 0x5678,
+		                                  0x9ABC, 0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666 };
+		uint16_t reps0;
+
+		now = 20000; flags = 0; nfifo = rdfifo = 0; arms = 0; carrier = false; delays = 0;
+		FSKRX_Start(FSKRX_MODE_APRS);
+		reps0 = FSKRX_Reps();
+		for (unsigned i = 0; i < 14u; i++)
+			fifo[nfifo++] = REP[i];
+		flags |= BK4819_INT_FSK_SYNC;
+		(void)FSKRX_Poll(&got);
+		now += 93; flags |= BK4819_INT_FSK_FULL; (void)FSKRX_Poll(&got);
+		now += 120; flags |= BK4819_INT_FSK_FULL; (void)FSKRX_Poll(&got);
+		now += 401; (void)FSKRX_Poll(&got);
+		CHECK((uint16_t)(FSKRX_Reps() - reps0) == 3u, "repeats counted %u, wanted 3", FSKRX_Reps() - reps0);
+		CHECK(!strcmp(last_event, "fsk tail 120 3"), "end event: %s", last_event);
+		CHECK(delays == 0u, "paused between FIFO reads with the gap off (%u)", delays);
+
+		/* the pause between the FIFO reads of a batch: 6 pauses for 7 reads */
+		FSKRX_SetGap(150);
+		CHECK(FSKRX_Gap() == 150u, "gap reads %u", FSKRX_Gap());
+		nfifo = rdfifo = 0;
+		for (unsigned i = 0; i < 7u; i++)
+			fifo[nfifo++] = REP[7u + i];
+		flags |= BK4819_INT_FSK_SYNC; (void)FSKRX_Poll(&got);
+		now += 93; flags |= BK4819_INT_FSK_FULL; (void)FSKRX_Poll(&got);
+		CHECK(delays == 6u && delay_us == 150u, "pauses %u of %u us", delays, (unsigned)delay_us);
+		now += 401; (void)FSKRX_Poll(&got);
+		FSKRX_SetGap(0);
+
+		/* re-arm when a signal comes: not by default; with ONSET, without and with the modem turned off first; never
+		 * when the sync came in the same poll */
+		arms = 0; writes58 = 0; now += 1000;
+		carrier = true; (void)FSKRX_Poll(&got);
+		CHECK(arms == 0u, "re-armed at a signal with the option off");
+		carrier = false; now += 10; (void)FSKRX_Poll(&got);
+		FSKRX_SetOpt(FSKRX_OPT_ONSET);
+		CHECK(FSKRX_Opt() == FSKRX_OPT_ONSET, "opt reads %u", FSKRX_Opt());
+		carrier = true; now += 10; (void)FSKRX_Poll(&got);
+		CHECK(arms == 1u && writes58 == 0u, "ONSET: arms %u, REG_58 writes %u", arms, writes58);
+		now += 10; (void)FSKRX_Poll(&got);
+		CHECK(arms == 1u, "ONSET re-armed again while the signal stayed");
+		carrier = false; now += 10; (void)FSKRX_Poll(&got);
+		FSKRX_SetOpt(FSKRX_OPT_ONSET | FSKRX_OPT_RESET);
+		carrier = true; now += 10; (void)FSKRX_Poll(&got);
+		CHECK(arms == 2u && writes58 == 1u && last58 == 0x33C2u, "ONSET+RESET: arms %u, REG_58 writes %u (%04X)",
+		      arms, writes58, last58);
+		carrier = false; now += 10; (void)FSKRX_Poll(&got);
+		carrier = true; now += 10; flags |= BK4819_INT_FSK_SYNC; (void)FSKRX_Poll(&got);
+		CHECK(arms == 2u, "ONSET re-armed over a sync in the same poll");
+		now += 401; (void)FSKRX_Poll(&got);  /* the tail ends that packet: one arm */
+		carrier = false; now += 10; (void)FSKRX_Poll(&got);
+
+		/* CARRIER: the re-arm timer runs only while a signal is there */
+		FSKRX_SetOpt(FSKRX_OPT_CARRIER);
+		FSKRX_SetRearm(300);
+		arms = 0; writes58 = 0; now += 1000; (void)FSKRX_Poll(&got);
+		CHECK(arms == 0u, "CARRIER: re-armed with no signal");
+		carrier = true; now += 10; (void)FSKRX_Poll(&got);
+		CHECK(arms == 1u && writes58 == 0u, "CARRIER: arms %u with a signal, REG_58 writes %u", arms, writes58);
+		FSKRX_SetRearm(0);
+		FSKRX_SetOpt(0);
+		carrier = false; now += 10; (void)FSKRX_Poll(&got);
 		FSKRX_Stop();
 		cases++;
 	}

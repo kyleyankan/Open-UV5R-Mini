@@ -66,6 +66,23 @@ while no packet is being read. `!bk R V` writes that the receiver does not rewri
 cancellation, until the FSK receiver is stopped) and `REG_7E` bits 2-0 (the IF DC filter). The events add `#fsk car 1 RSSI` and `#fsk car 0 MS` when a signal comes and
 goes, and `#fsk sync MS RSSI`, with MS counted from the signal's start.
 
+An overnight log of ordinary traffic on the NRFB (2026-12-17, about 200 strong signals, receive only) found two faults
+that no profile value fixed:
+
+| Fault | What the log shows |
+|---|---|
+| Sync only at the signal's start | Syncs on the opening flags came within ~10 ms of the signal (the poll of the squelch opening or the one before). When that chance was missed, the chip did not sync in the remaining ~40 preamble flags, only a few flags into the closing ones, which never gives a frame. |
+| Repeated FIFO words | A read returns the word before again and the true word is lost: putting the lost word back made one packet's FCS check. 3-8% of the words read during a signal, at every setting tried, at any place in a 7-word batch (also its first read, 93 ms after the read before); far fewer with the squelch closed. Most packets that synced on the opening flags failed this way, with their first words right. |
+
+REG_58 bits 7-6 = 10 (`!fsk 58 3383`) raised the opening syncs from 18% (9 of 49 signals) to 34% (16 of 47) in an A/B
+on the same traffic, with no more frames, and widened some 1-bit blips. No help: RX mode 7 with tone 1 (`58 3FC3`,
+`70 80E0`), RX bandwidth 100, RX gain 2, AFC off, re-arming every 80 ms; worse: de-emphasis on, a 1-byte preamble
+(`59 0008`), and `43 7E28` (no post-FM gain: the 1-bit blips are lost). Whether the repeats come from the reads or
+from the chip's modem is open. `!fsk gap US` pauses between the reads of a batch, `!fsk` counts the repeats (`reps`),
+and the packet's end event becomes `#fsk done G R` (G the longest ms between two FIFO batches, R the packet's repeated
+words). `!fsk opt N` tries fresh sync searches (1: re-arm when a signal comes; 2: turn the modem off at each such
+re-arm, REG_58 bit 0; 4: the `rearm` timer only while a signal is there).
+
 ### FSK modem values for sending APRS (experimental, not tried on a radio)
 
 `src/radio/fsktx.c` (`s_cfg`) sends an AX.25 frame through the chip's FFSK transmitter instead of switching the tone
