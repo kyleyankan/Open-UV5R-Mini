@@ -193,6 +193,9 @@ Apps in the external flash (1.0.8). Keep the last cable-installable file at hand
   second radio, each heard for its whole length without fading: DTMF with SIDETONE KEYS (a key held during PTT), the
   roger beep, RICKROLL (`RADIO_TxPitch`), a packet from `RADIO_SendAfsk` (APRS 1.7 on TONE). On the transmitting radio:
   whether the tone is heard on its own speaker, and how loud. NRF and NRFB
+  - \[x\] NRFB V0.05, one radio (2026-12-17, e8dd78f by cable system update): DTMF with SIDETONE KEYS heard on a
+    second radio; the tester said everything sounded good. Not reported one by one yet: the own speaker, the roger beep,
+    RICKROLL, `RADIO_SendAfsk`; NRF not tried
 - [ ] An app that transmits (SPECTRUM or a game keys through its own leave, TONECALL): left with EXIT while it is keyed, the
   transmission ends with it, the red LED goes out and receive comes back
 - [ ] TX TIMEOUT 0 (unlimited): a PTT held for two minutes is not cut, and the next PTT works

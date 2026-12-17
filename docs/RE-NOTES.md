@@ -1005,6 +1005,8 @@ whole sequence: silent. So `BK4819_TxMonitor` no longer writes `REG_48` (it keep
 receive set it) or `REG_30 = 0`, and nothing puts the volume back after it. Not yet tried: why `0xB8A2` fades the
 tone, whether stock firmware's own sidetone does the same, and whether the tone is heard on the transmitting radio's
 speaker with `REG_48` at the volume.
+With that change (e8dd78f), on the same radio (2026-12-17): DTMF with SIDETONE KEYS was heard on the air on a second
+radio, and the tester said it sounded good.
 
 ### PTT-ID (stock `sub_01E4DABA`, sent by `0x01E531D8`)
 
